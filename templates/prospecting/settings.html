@@ -1,0 +1,243 @@
+{% extends "admin_layout.html" %}
+{% block topbar_title %}Müşteri Bulma — Ayarlar{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/css/prospecting.css">
+
+<div class="pb-header">
+    <div>
+        <h1 class="pb-title">Müşteri Bulma — Ayarlar</h1>
+        <p class="pb-subtitle">Taslaklar yalnızca bilgi kartındaki bilgileri kullanır. Boş alanlar taslağa girmez.</p>
+    </div>
+    <div class="pb-actions">
+        <a href="/esk/musteri-bulma" class="pb-btn">← Firma listesi</a>
+    </div>
+</div>
+
+{% if ok_message %}<div class="pb-alert pb-alert-ok">{{ ok_message }}</div>{% endif %}
+{% if error_message %}<div class="pb-alert pb-alert-error">{{ error_message }}</div>{% endif %}
+
+<nav class="pb-tabs">
+    {% for key, label in tabs %}
+    <a href="?sekme={{ key }}" class="pb-tab {% if tab == key %}active{% endif %}">{{ label }}</a>
+    {% endfor %}
+</nav>
+
+{# ── Bilgi kartı ── #}
+{% if tab == 'kart' %}
+<form method="post" action="/esk/musteri-bulma/ayarlar/bilgi-karti" class="pb-card">
+    <h2 class="pb-card-title">Şirket bilgi kartı</h2>
+    <p class="pb-hint" style="margin-bottom:16px">Metinler İngilizce tutulur; model taslağı hangi dilde yazarsa yazsın anlamı buradan alır. Bir alanı boşaltmak o bilginin mailde kullanılmamasını sağlar.</p>
+    <div class="pb-form-grid">
+        {% for item in settings.company_card %}
+        <div class="pb-form-group full">
+            <input type="hidden" name="label__{{ item.key }}" value="{{ item.label }}">
+            <label class="pb-label" for="value__{{ item.key }}">{{ item.label }}</label>
+            <textarea class="pb-textarea" id="value__{{ item.key }}" name="value__{{ item.key }}" rows="2">{{ item.value }}</textarea>
+            {% if item.key == 'reference_countries' %}
+            <p class="pb-hint">Bilerek boş bırakıldı: kapsül ihracatı henüz başlamadı; 70 ülke geçmiş sıvı/toz deterjan ihracatı ve sıvı deterjan yasak iddialar arasında.</p>
+            {% endif %}
+        </div>
+        {% endfor %}
+        <div class="pb-form-group">
+            <label class="pb-label" for="new_label">Yeni alan adı</label>
+            <input class="pb-input" id="new_label" name="new_label" placeholder="örn. Fuar">
+        </div>
+        <div class="pb-form-group">
+            <label class="pb-label" for="new_value">Yeni alan değeri</label>
+            <input class="pb-input" id="new_value" name="new_value">
+        </div>
+        <div class="pb-form-group full">
+            <label class="pb-label" for="forbidden_claims">Yazılması yasak iddialar (her satır bir kural)</label>
+            <textarea class="pb-textarea" id="forbidden_claims" name="forbidden_claims" rows="6">{{ settings.forbidden_claims or '' }}</textarea>
+        </div>
+    </div>
+    <div style="margin-top:16px"><button class="pb-btn pb-btn-primary" type="submit">Kaydet</button></div>
+</form>
+{% endif %}
+
+{# ── Mail hesabı ── #}
+{% if tab == 'mail' %}
+<form method="post" action="/esk/musteri-bulma/ayarlar/mail-hesabi" class="pb-card" autocomplete="off">
+    <h2 class="pb-card-title">Gönderen mail hesabı</h2>
+    {% if not has_encryption_key %}
+    <div class="pb-alert pb-alert-warn">Sunucuda <strong>MAIL_ENCRYPTION_KEY</strong> tanımlı değil. Şifre kaydedilemez; önce Coolify'da bu değişkeni ekleyin.</div>
+    {% endif %}
+    <div class="pb-form-grid">
+        <div class="pb-form-group">
+            <label class="pb-label" for="mail_from_name">Gönderen adı</label>
+            <input class="pb-input" id="mail_from_name" name="mail_from_name" value="{{ settings.mail_from_name or '' }}">
+        </div>
+        <div class="pb-form-group">
+            <label class="pb-label" for="mail_address">Gönderen adresi</label>
+            <input class="pb-input" id="mail_address" name="mail_address" type="email" value="{{ settings.mail_address or '' }}">
+        </div>
+        <div class="pb-form-group">
+            <label class="pb-label" for="mail_user">Kullanıcı adı</label>
+            <input class="pb-input" id="mail_user" name="mail_user" value="{{ settings.mail_user or '' }}">
+        </div>
+        <div class="pb-form-group">
+            <label class="pb-label" for="mail_password">Şifre</label>
+            <input class="pb-input" id="mail_password" name="mail_password" type="password" autocomplete="new-password"
+                   placeholder="{% if has_password %}Kayıtlı — değiştirmek için yeni şifre yazın{% else %}Henüz girilmedi{% endif %}"
+                   {% if not has_encryption_key %}disabled{% endif %}>
+            <p class="pb-hint">Şifre şifrelenerek saklanır ve hiçbir ekranda geri gösterilmez.
+                {% if has_password %}<span class="pb-badge pb-badge-ok">Kayıtlı</span>{% endif %}</p>
+            {% if has_password %}
+            <label class="pb-checkbox"><input type="checkbox" name="clear_password" value="1"> Kayıtlı şifreyi sil</label>
+            {% endif %}
+        </div>
+        <div class="pb-form-group">
+            <label class="pb-label" for="smtp_host">SMTP sunucusu (SSL)</label>
+            <input class="pb-input" id="smtp_host" name="smtp_host" value="{{ settings.smtp_host or '' }}">
+        </div>
+        <div class="pb-form-group">
+            <label class="pb-label" for="smtp_port">SMTP port</label>
+            <input class="pb-input" id="smtp_port" name="smtp_port" inputmode="numeric" value="{{ settings.smtp_port or 465 }}">
+        </div>
+        <div class="pb-form-group">
+            <label class="pb-label" for="imap_host">IMAP sunucusu (SSL)</label>
+            <input class="pb-input" id="imap_host" name="imap_host" value="{{ settings.imap_host or '' }}">
+        </div>
+        <div class="pb-form-group">
+            <label class="pb-label" for="imap_port">IMAP port</label>
+            <input class="pb-input" id="imap_port" name="imap_port" inputmode="numeric" value="{{ settings.imap_port or 993 }}">
+        </div>
+        <div class="pb-form-group full">
+            <p class="pb-hint">Gönderilmiş klasörü:
+                {% if settings.sent_folder %}<strong>{{ settings.sent_folder }}</strong>{% else %}ilk gönderimde sunucudan bulunacak{% endif %}.
+                Outlook'u bu kutuya bağlarken hesap türünü <strong>IMAP</strong> seçin; POP3 ile bağlanırsa gönderilen mailler Outlook'ta görünmez.</p>
+        </div>
+    </div>
+    <div style="margin-top:16px"><button class="pb-btn pb-btn-primary" type="submit">Kaydet</button></div>
+</form>
+{% endif %}
+
+{# ── İmza ── #}
+{% if tab == 'imza' %}
+<form method="post" action="/esk/musteri-bulma/ayarlar/imza" class="pb-card">
+    <h2 class="pb-card-title">İmza ve çıkış cümlesi</h2>
+    {% if not signature_complete %}
+    <div class="pb-alert pb-alert-warn">İmzada doldurulmamış <strong>[ ]</strong> alanı var. İmza tamamlanmadan mail gönderilemez.</div>
+    {% endif %}
+    <div class="pb-form-grid">
+        <div class="pb-form-group full">
+            <label class="pb-label" for="signature">İmza (ad, unvan, telefon)</label>
+            <textarea class="pb-textarea" id="signature" name="signature" rows="8">{{ settings.signature or '' }}</textarea>
+        </div>
+        <div class="pb-form-group full">
+            <p class="pb-hint">Her mailin sonuna imzadan önce, mail dilinde aşağıdaki tek cümle kodla eklenir. Dil listede yoksa İngilizcesi kullanılır.</p>
+        </div>
+        {% for language, line in optout_lines.items() %}
+        <div class="pb-form-group">
+            <label class="pb-label" for="optout__{{ language }}">{{ language | upper }}</label>
+            <input class="pb-input" id="optout__{{ language }}" name="optout__{{ language }}" value="{{ line }}" {% if language == 'ar' %}dir="rtl"{% endif %}>
+        </div>
+        {% endfor %}
+    </div>
+    <div style="margin-top:16px"><button class="pb-btn pb-btn-primary" type="submit">Kaydet</button></div>
+</form>
+{% endif %}
+
+{# ── Ülke kuralları ── #}
+{% if tab == 'ulke' %}
+<div class="pb-card">
+    <h2 class="pb-card-title">Ülke kuralları</h2>
+    <p class="pb-hint" style="margin-bottom:14px">Hukuki görüş değildir; uzman onayıyla güncellenmelidir. Tabloda olmayan her ülke <strong>Uyarı</strong> kuralındadır.
+        <strong>Önce izin</strong> ülkelerinde Gönder kapalıdır; firma kartına izin veya mevcut iş ilişkisi kaydı girilince açılır.</p>
+    <div class="pb-table-wrap">
+        <table class="pb-table">
+            <thead><tr><th>Ülke</th><th>Kural</th><th>Not</th><th>Son değişiklik</th><th></th></tr></thead>
+            <tbody>
+                {% for rule in rules %}
+                <tr>
+                    <td><strong>{{ rule.country }}</strong> {{ rule.country | country_name }}</td>
+                    <td>
+                        {% set badge = 'pb-badge-stop' if rule.rule == 'once_izin' else ('pb-badge-ok' if rule.rule == 'serbest' else 'pb-badge-warn') %}
+                        <span class="pb-badge {{ badge }}">{{ pb_country_rule_labels.get(rule.rule, rule.rule) }}</span>
+                    </td>
+                    <td>{{ rule.note or '' }}</td>
+                    <td style="font-size:12px;color:var(--text-muted)">{{ rule.updated_by or '' }}<br>{{ rule.updated_at.strftime('%d.%m.%Y') if rule.updated_at else '' }}</td>
+                    <td>
+                        <form method="post" action="/esk/musteri-bulma/ayarlar/ulke-kurallari/sil" onsubmit="return confirm('Kural kaldırılsın mı? Ülke Uyarı kuralına döner.')">
+                            <input type="hidden" name="country" value="{{ rule.country }}">
+                            <button class="pb-btn pb-btn-small pb-btn-danger" type="submit">Kaldır</button>
+                        </form>
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="5" class="pb-empty">Tanımlı kural yok; bütün ülkeler Uyarı kuralında.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+<form method="post" action="/esk/musteri-bulma/ayarlar/ulke-kurallari" class="pb-card">
+    <h2 class="pb-card-title">Kural ekle / değiştir</h2>
+    <div class="pb-form-grid">
+        <div class="pb-form-group">
+            <label class="pb-label" for="country">Ülke</label>
+            <select class="pb-select" id="country" name="country" required>
+                <option value="">Seçin…</option>
+                {% for code, name in country_choices %}<option value="{{ code }}">{{ name }} ({{ code }})</option>{% endfor %}
+            </select>
+        </div>
+        <div class="pb-form-group">
+            <label class="pb-label" for="rule">Kural</label>
+            <select class="pb-select" id="rule" name="rule">
+                {% for key, label in pb_country_rule_labels.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+            </select>
+        </div>
+        <div class="pb-form-group full">
+            <label class="pb-label" for="note">Not</label>
+            <input class="pb-input" id="note" name="note" placeholder="örn. Avukat görüşü 2027-01">
+        </div>
+    </div>
+    <div style="margin-top:16px"><button class="pb-btn pb-btn-primary" type="submit">Kaydet</button></div>
+</form>
+{% endif %}
+
+{# ── Puan ağırlıkları ── #}
+{% if tab == 'puan' %}
+<form method="post" action="/esk/musteri-bulma/ayarlar/puan-agirliklari" class="pb-card">
+    <h2 class="pb-card-title">Puan ağırlıkları</h2>
+    <p class="pb-hint" style="margin-bottom:14px">Toplam puanı model değil kod hesaplar. Yalnızca kaynak URL ve doğrulanmış alıntıyla desteklenen tespitler puan alır.
+        Firma tipi ağırlıklarından yalnızca biri uygulanır. Toplam 100 ile sınırlanır. Rakip üreticiler puandan bağımsız olarak listenin altına iner.</p>
+    <div class="pb-form-grid">
+        {% for key, value in weights.items() %}
+        <div class="pb-form-group">
+            <label class="pb-label" for="weight__{{ key }}">{{ weight_labels.get(key, key) }}</label>
+            <input class="pb-input" id="weight__{{ key }}" name="weight__{{ key }}" inputmode="numeric" value="{{ value }}">
+        </div>
+        {% endfor %}
+    </div>
+    <div style="margin-top:16px"><button class="pb-btn pb-btn-primary" type="submit">Kaydet</button></div>
+</form>
+{% endif %}
+
+{# ── Limitler ve test modu ── #}
+{% if tab == 'limit' %}
+<form method="post" action="/esk/musteri-bulma/ayarlar/limitler" class="pb-card">
+    <h2 class="pb-card-title">Limitler ve test modu</h2>
+    <div class="pb-form-grid">
+        <div class="pb-form-group">
+            <label class="pb-label" for="daily_limit">Günlük gönderim limiti</label>
+            <input class="pb-input" id="daily_limit" name="daily_limit" inputmode="numeric" value="{{ settings.daily_limit }}">
+            <p class="pb-hint">Sunucu sağlayıcısının limitinin altında tutun.</p>
+        </div>
+        <div class="pb-form-group">
+            <label class="pb-label" for="cooldown_days">Aynı firmaya tekrar yazma süresi (gün)</label>
+            <input class="pb-input" id="cooldown_days" name="cooldown_days" inputmode="numeric" value="{{ settings.cooldown_days }}">
+            <p class="pb-hint">Bu süre içinde gönderim için gerekçe yazmak gerekir.</p>
+        </div>
+        <div class="pb-form-group full">
+            <label class="pb-checkbox"><input type="checkbox" name="test_mode" value="1" {% if settings.test_mode %}checked{% endif %}> Test modu: bütün mailler aşağıdaki test adresine gider</label>
+        </div>
+        <div class="pb-form-group">
+            <label class="pb-label" for="test_address">Test adresi</label>
+            <input class="pb-input" id="test_address" name="test_address" type="email" value="{{ settings.test_address or '' }}">
+        </div>
+    </div>
+    <div style="margin-top:16px"><button class="pb-btn pb-btn-primary" type="submit">Kaydet</button></div>
+</form>
+{% endif %}
+{% endblock %}

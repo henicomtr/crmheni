@@ -19,7 +19,7 @@ uvicorn app.main:app --reload
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-Bu projede henüz build adımı, linting konfigürasyonu veya test altyapısı yoktur.
+Bu projede build adımı ve linting konfigürasyonu yoktur. Testler yalnızca Müşteri Bulma modülü için vardır (`pytest`, bkz. aşağıda).
 
 ---
 
@@ -112,6 +112,20 @@ Varsayılan admin bilgileri, kullanıcı yoksa `main.py` içinde seed edilir.
 - `SiteSettings` her zaman `.first()` ile çekilen tek satırdır.
 - Görsel upload'larında `image_optimizer.py` çağrılır; `static/upload/` altına WebP + srcset versiyonları yazılır.
 - Push notification'lar `routes_push.py` üzerinden; ENV değişkenleri: `VAPID_PRIVATE_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_CLAIMS_EMAIL`.
+
+### Müşteri Bulma ve Mail modülü (`app/prospecting/`)
+
+İhracat satışı için firma listesi → mail adresi bulma → uygunluk puanı → taslak → **insan onaylı** gönderim.
+- Admin yolu `/esk/musteri-bulma`, izin anahtarı `musteri_bulma`. Router `main.py`'de showroom catch-all'dan önce kayıtlıdır.
+- Tablolar **ayrı metadata**'dadır (`app/prospecting/db.py` → `ProspectBase`): `main.py`'deki `create_all` onlara
+  dokunmaz, yalnızca Alembic migration'ı (`d7a1b3c5e902_prospecting_initial`) oluşturur. Şema değişikliğinde migration'ı
+  elle yaz (Alembic geçmişi gerçek şemanın gerisinde; autogenerate güvenilmez) ve `tests/prospecting/test_migration.py`
+  ile modellerle uyumunu doğrula.
+- Gönderen hesap modülün kendi ayarındadır (`prospect_settings`), `site_settings.smtp_*` kullanılmaz. Şifre Fernet ile
+  şifrelenir; anahtar `MAIL_ENCRYPTION_KEY` env'indedir, şifre hiçbir ekranda/logda gösterilmez.
+- Taslaklar yalnızca Ayarlar → Bilgi kartı'ndaki bilgileri kullanır; ilk değerler aden reposundaki `facts/company.yaml`'dan.
+- Env: `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `SERPAPI_KEY`, `MAIL_ENCRYPTION_KEY`.
+- Testler: `pip install -r requirements-dev.txt` sonra `pytest` (dış servisler mock'lanır, gerçek DB kullanılmaz).
 
 ---
 

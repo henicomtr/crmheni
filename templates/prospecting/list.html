@@ -1,0 +1,40 @@
+{% extends "admin_layout.html" %}
+{% block topbar_title %}Müşteri Bulma{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/css/prospecting.css">
+
+<div class="pb-header">
+    <div>
+        <h1 class="pb-title">Müşteri Bulma</h1>
+        <p class="pb-subtitle">Firma listesi → bilgi bulma → puan → taslak → onaylı gönderim</p>
+    </div>
+    <div class="pb-actions">
+        <a href="/esk/musteri-bulma/ayarlar" class="pb-btn">Ayarlar</a>
+    </div>
+</div>
+
+<div class="pb-card">
+    {% if prospects %}
+    <div class="pb-table-wrap">
+        <table class="pb-table">
+            <thead>
+                <tr><th>Firma</th><th>Ülke</th><th>Tip</th><th>Puan</th><th>Durum</th></tr>
+            </thead>
+            <tbody>
+                {% for prospect in prospects %}
+                <tr class="{% if prospect.is_competitor %}pb-muted{% endif %}">
+                    <td>{{ prospect.name }}</td>
+                    <td>{{ prospect.country | country_name }}</td>
+                    <td>{{ pb_company_type_labels.get(prospect.company_type or 'bilinmiyor', prospect.company_type) }}</td>
+                    <td>{{ prospect.score if prospect.score is not none else '—' }}</td>
+                    <td><span class="pb-badge">{{ pb_status_labels.get(prospect.status, prospect.status) }}</span></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="pb-empty">Henüz firma yok. Excel/CSV yükleme ve elle ekleme bir sonraki adımda eklenecek.</div>
+    {% endif %}
+</div>
+{% endblock %}

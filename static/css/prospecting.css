@@ -1,0 +1,53 @@
+/* Müşteri Bulma modülü — admin paneli değişkenlerini (main.css :root) kullanır */
+
+.pb-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 22px; }
+.pb-title { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin: 0; }
+.pb-subtitle { font-size: 13px; color: var(--text-secondary); margin: 4px 0 0; }
+.pb-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.pb-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 20px 22px; box-shadow: var(--shadow-sm); margin-bottom: 18px; }
+.pb-card-title { font-size: 15px; font-weight: 700; margin: 0 0 14px; }
+.pb-hint { font-size: 12px; color: var(--text-muted); margin: 4px 0 0; line-height: 1.5; }
+
+.pb-btn { display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px; border-radius: var(--radius-sm); border: 1px solid var(--border-dark); background: var(--surface); color: var(--text-primary); font-family: var(--font); font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; transition: var(--transition); }
+.pb-btn:hover { background: var(--surface-2); }
+.pb-btn-primary { background: var(--dark); border-color: var(--dark); color: #fff; }
+.pb-btn-primary:hover { background: var(--dark-3); }
+.pb-btn-danger { color: #b3261e; border-color: #e5b8b5; }
+.pb-btn-small { padding: 5px 10px; font-size: 12px; }
+.pb-btn[disabled] { opacity: .5; cursor: not-allowed; }
+
+.pb-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
+.pb-form-group { display: flex; flex-direction: column; gap: 5px; }
+.pb-form-group.full { grid-column: 1 / -1; }
+.pb-label { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.pb-input, .pb-select, .pb-textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-family: var(--font); font-size: 13px; background: var(--surface); color: var(--text-primary); }
+.pb-textarea { min-height: 70px; resize: vertical; line-height: 1.5; }
+.pb-input:focus, .pb-select:focus, .pb-textarea:focus { outline: none; border-color: var(--dark); }
+.pb-checkbox { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+
+.pb-tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--border); margin-bottom: 18px; }
+.pb-tab { padding: 9px 14px; font-size: 13px; font-weight: 600; color: var(--text-secondary); text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.pb-tab.active { color: var(--text-primary); border-bottom-color: var(--dark); }
+
+.pb-alert { padding: 11px 14px; border-radius: var(--radius-sm); font-size: 13px; margin-bottom: 16px; line-height: 1.5; }
+.pb-alert-ok { background: var(--success-bg); color: var(--success); }
+.pb-alert-error { background: #fdecea; color: #b3261e; }
+.pb-alert-warn { background: #fff6e0; color: #8a5a00; }
+
+.pb-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.pb-table th { text-align: left; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.pb-table td { padding: 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.pb-table tr.pb-muted td { opacity: .6; }
+.pb-table-wrap { overflow-x: auto; }
+
+.pb-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--surface-3); color: var(--text-secondary); white-space: nowrap; }
+.pb-badge-ok { background: var(--success-bg); color: var(--success); }
+.pb-badge-warn { background: #fff6e0; color: #8a5a00; }
+.pb-badge-stop { background: #fdecea; color: #b3261e; }
+
+.pb-empty { text-align: center; padding: 40px 20px; color: var(--text-secondary); font-size: 14px; }
+
+@media (max-width: 760px) {
+    .pb-form-grid { grid-template-columns: 1fr; }
+}

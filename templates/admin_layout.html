@@ -967,7 +967,7 @@
             </a>
             {% endif %}
  
-            {% if current_user and (current_user.has_permission("talepler") or current_user.has_permission("musteriler") or current_user.has_permission("tedarikciler") or current_user.has_permission("finans")) %}
+            {% if current_user and (current_user.has_permission("talepler") or current_user.has_permission("musteriler") or current_user.has_permission("musteri_bulma") or current_user.has_permission("tedarikciler") or current_user.has_permission("finans")) %}
             <span class="nav-section-label">İş</span>
             {% endif %}
  
@@ -992,7 +992,17 @@
                 Müşteriler
             </a>
             {% endif %}
- 
+
+            {% if current_user and current_user.has_permission("musteri_bulma") %}
+            <a href="/esk/musteri-bulma" class="sidebar-link {% if '/esk/musteri-bulma' in request.url.path %}active{% endif %}">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="11" cy="11" r="7"/>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
+                Müşteri Bulma
+            </a>
+            {% endif %}
+
             {% if current_user and current_user.has_permission("tedarikciler") %}
             <a href="/esk/suppliers" class="sidebar-link {% if '/esk/suppliers' in request.url.path %}active{% endif %}">
                 <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1266,7 +1276,7 @@
             </a>
             {% endif %}
 
-            {% if current_user and (current_user.has_permission("talepler") or current_user.has_permission("musteriler") or current_user.has_permission("tedarikciler") or current_user.has_permission("pricing") or current_user.has_permission("stok") or current_user.has_permission("finans")) %}
+            {% if current_user and (current_user.has_permission("talepler") or current_user.has_permission("musteriler") or current_user.has_permission("musteri_bulma") or current_user.has_permission("tedarikciler") or current_user.has_permission("pricing") or current_user.has_permission("stok") or current_user.has_permission("finans")) %}
             <div class="mobile-menu-section">İş</div>
             {% endif %}
 
@@ -1289,6 +1299,16 @@
                     <path d="M16 3.13C17.6 3.79 18.73 5.42 18.73 7.29C18.73 9.16 17.6 10.79 16 11.45"/>
                 </svg>
                 Müşteriler
+            </a>
+            {% endif %}
+
+            {% if current_user and current_user.has_permission("musteri_bulma") %}
+            <a href="/esk/musteri-bulma" class="mobile-menu-link {% if '/esk/musteri-bulma' in request.url.path %}active{% endif %}" onclick="closeMobileMenu()">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+                    <circle cx="11" cy="11" r="7"/>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
+                Müşteri Bulma
             </a>
             {% endif %}
 

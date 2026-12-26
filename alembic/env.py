@@ -13,6 +13,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from app.database import Base
 from app import models  # tüm modeller metadata'ya yüklensin
+from app.prospecting.db import ProspectBase  # Müşteri Bulma modülünün ayrı metadata'sı
+from app.prospecting import models as prospecting_models  # noqa: F401
 
 config = context.config
 
@@ -30,7 +32,7 @@ config.set_main_option("sqlalchemy.url", DATABASE_URL)
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-target_metadata = Base.metadata
+target_metadata = [Base.metadata, ProspectBase.metadata]
 
 
 def run_migrations_offline() -> None:

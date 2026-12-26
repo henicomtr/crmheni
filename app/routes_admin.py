@@ -3710,6 +3710,7 @@ PERMISSION_OPTIONS = [
     ("medya",        "Medya"),
     ("talepler",     "Talepler"),
     ("musteriler",   "Müşteriler"),
+    ("musteri_bulma","Müşteri Bulma"),
     ("tedarikciler", "Tedarikçiler"),
     ("finans",       "Finans"),
     ("proformalar",  "Proformalar"),

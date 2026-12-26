@@ -13,6 +13,7 @@ from .routes_pricing import router as pricing_router
 from .routes_feeds import router as feeds_router
 from .routes_push import router as push_router
 from .routes_proforma import router as proforma_router
+from .prospecting.routes import router as prospecting_router
 from sqlalchemy import text, inspect
 import os
 
@@ -674,6 +675,7 @@ app.include_router(admin_router)
 app.include_router(push_router)
 app.include_router(feeds_router)     # catch-all /{slug}'den önce kayıtlı olmalı
 app.include_router(proforma_router)
+app.include_router(prospecting_router)  # Müşteri Bulma; showroom catch-all'dan önce olmalı
 app.include_router(showroom_router)
 app.include_router(pricing_router)
 

@@ -39,3 +39,10 @@ pywebpush==2.0.0
 google-auth>=2.0.0
 google-auth-httplib2>=0.2.0
 google-api-python-client>=2.0.0
+# Müşteri Bulma modülü
+anthropic==2.25.0
+openpyxl==3.1.5
+dnspython==2.9.2
+beautifulsoup4==4.15.0
+babel==2.19.0
+cryptography>=42.0.0
