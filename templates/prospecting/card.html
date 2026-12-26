@@ -71,7 +71,7 @@
                 {% endif %}
             </div>
             {% if active_job %}
-            <div class="pb-job" data-job-id="{{ active_job.id }}">
+            <div class="pb-job" data-job-id="{{ active_job.id }}" data-anchor="bilgi-bul">
                 <div class="pb-progress"><div class="pb-progress-bar" style="width:{{ active_job.progress }}%"></div></div>
                 <div class="pb-hint pb-job-message">{{ active_job.message or 'Sırada' }}</div>
             </div>
@@ -189,9 +189,85 @@
             </details>
         </div>
 
-        <div class="pb-card">
-            <h2 class="pb-card-title">Uygunluk puanı {% if prospect.score is not none %}<span class="pb-badge">{{ prospect.score }}/100</span>{% endif %}</h2>
-            <p class="pb-hint" style="margin:0">Puan ve kanıtlar 4. adımda gelecek.</p>
+        <div class="pb-card" id="puan">
+            <div class="pb-card-head">
+                <h2 class="pb-card-title">Uygunluk puanı
+                    {% if prospect.score is not none %}<span class="pb-score {% if prospect.is_competitor %}pb-score-stop{% elif prospect.score >= 60 %}pb-score-high{% elif prospect.score >= 30 %}pb-score-mid{% endif %}">{{ prospect.score }}/100</span>{% endif %}
+                </h2>
+                {% if not active_score_job %}
+                <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/puanla" data-once>
+                    <button class="pb-btn {% if prospect.score is none %}pb-btn-primary{% endif %}" type="submit" {% if not pages %}disabled title="Önce Bilgileri bul"{% endif %}>{% if prospect.scored_at %}Yeniden puanla{% else %}Puanla{% endif %}</button>
+                </form>
+                {% endif %}
+            </div>
+            {% if not ai_ready %}<div class="pb-alert pb-alert-warn" style="margin:0 0 10px">ANTHROPIC_API_KEY tanımlı değil; puanlama çalışmaz.</div>{% endif %}
+            {% if active_score_job %}
+            <div class="pb-job" data-job-id="{{ active_score_job.id }}" data-anchor="puan">
+                <div class="pb-progress"><div class="pb-progress-bar" style="width:{{ active_score_job.progress }}%"></div></div>
+                <div class="pb-hint pb-job-message">{{ active_score_job.message or 'Sırada' }}</div>
+            </div>
+            {% elif score_job and score_job.status in ('hata', 'yarida_kaldi') %}
+            <div class="pb-alert pb-alert-error" style="margin:0 0 10px">Son puanlama: {{ score_job.message }}</div>
+            {% endif %}
+
+            {% if prospect.is_competitor %}
+            <div class="pb-alert pb-alert-error" style="margin:0 0 10px"><strong>Rakip üretici.</strong> Kanıta göre firma deterjan/temizlik ürünü üreticisi; puanı 0 ve listenin sonunda.</div>
+            {% endif %}
+
+            {% if prospect.score_breakdown and prospect.score_breakdown.lines %}
+            <table class="pb-table pb-breakdown">
+                <tbody>
+                    {% for line in prospect.score_breakdown.lines %}
+                    <tr {% if not line.earned %}class="pb-muted"{% endif %}>
+                        <td>{{ line.label }}{% if line.note %} <span class="pb-hint" style="font-size:12px">— {{ line.note }}</span>{% endif %}</td>
+                        <td style="text-align:right;white-space:nowrap">{% if line.max %}{{ line.points }} / {{ line.max }}{% endif %}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            <p class="pb-hint" style="font-size:12px;margin:8px 0 0">
+                Puanı kod hesaplar (Ayarlar → Puan ağırlıkları). {{ prospect.scored_at.strftime('%d.%m.%Y %H:%M') if prospect.scored_at else '' }} UTC
+                {% if prospect.score_breakdown.model %}· {{ prospect.score_breakdown.model }}{% endif %}
+                {% if prospect.score_breakdown.truncated %}· uzun sayfalar kısaltılarak incelendi{% endif %}
+            </p>
+            {% elif not active_score_job %}
+            <p class="pb-hint" style="margin:0">{% if pages %}"Puanla" taranan sayfaları Claude'a inceletir; her tespit alıntıyla doğrulanır.{% else %}Puanlamak için önce siteyi tarayın.{% endif %}</p>
+            {% endif %}
+
+            {% set verified_findings = findings | selectattr('verified') | list %}
+            {% set dropped_findings = findings | rejectattr('verified') | list %}
+            {% if verified_findings %}
+            <h3 class="pb-subtitle-sm">Kanıtlar</h3>
+            <ul class="pb-evidence">
+                {% for finding in verified_findings %}
+                <li>
+                    <div><strong>{{ finding_labels.get(finding.key, finding.key) }}:</strong>
+                        {% set value = finding.value.value if finding.value else '' %}
+                        {% if finding.key == 'company_type' %}{{ pb_company_type_labels.get(value, value) }}
+                        {% elif finding.key == 'size' %}{{ finding.value.description or 'biliniyor' }}{% if finding.value.store_count %} ({{ finding.value.store_count }} mağaza){% endif %}
+                        {% elif value == 'evet' %}evet{% elif value == 'hayir' %}hayır{% else %}{{ value }}{% endif %}
+                    </div>
+                    <blockquote>“{{ finding.quote }}”</blockquote>
+                    {% if finding.source_url %}<a class="pb-link" style="font-size:12px" href="{{ finding.source_url }}" target="_blank" rel="noopener noreferrer">{{ finding.source_url }}</a>{% endif %}
+                </li>
+                {% endfor %}
+            </ul>
+            {% elif prospect.scored_at %}
+            <p class="pb-hint" style="margin:10px 0 0">Doğrulanmış tespit yok; tüm değerler "bilinmiyor".</p>
+            {% endif %}
+            {% if dropped_findings %}
+            <details class="pb-details">
+                <summary>Doğrulanamayan tespitler ({{ dropped_findings | length }}) — puana katılmadı</summary>
+                <ul class="pb-evidence pb-evidence-dropped">
+                    {% for finding in dropped_findings %}
+                    <li>
+                        <div><strong>{{ finding_labels.get(finding.key, finding.key) }}:</strong> {{ finding.value.claimed if finding.value else '' }} <span class="pb-badge pb-badge-stop">{{ finding.value.reason if finding.value else 'doğrulanamadı' }}</span></div>
+                        {% if finding.quote %}<blockquote>“{{ finding.quote }}”</blockquote>{% endif %}
+                    </li>
+                    {% endfor %}
+                </ul>
+            </details>
+            {% endif %}
         </div>
     </div>
 

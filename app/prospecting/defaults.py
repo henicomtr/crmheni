@@ -56,11 +56,12 @@ DEFAULT_FORBIDDEN_CLAIMS = "\n".join([
 
 # İmza: ad ve unvan sahibi tarafından doldurulmalı; köşeli parantez kalırsa gönderim engellenir.
 DEFAULT_SIGNATURE = "\n".join([
-    "[Ad Soyad]",
-    "[Unvan]",
+    "Melih Tolu",
+    "Kurumsal İlişkiler Yöneticisi",
     "Aden Kimya",
-    "75. Yıl OSB Mh. 14. Cad. No:17, 26250 Odunpazarı / Eskişehir, Türkiye",
-    "Tel: +90 222 228 21 67",
+    "M +90 505 299 81 31",
+    "T +90 222 228 21 67",
+    "A 75. Yıl OSB, 14. Cd. No:17, 26170 Odunpazarı / Eskişehir, Türkiye",
     "sales2@adenkimya.com.tr",
     "https://adenkimya.com.tr/en",
 ])

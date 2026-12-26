@@ -44,7 +44,7 @@
                     message.textContent = job.message;
                     if (job.done) {
                         // Başlangıç mesajı tekrar görünmesin diye sorgusuz adrese dön
-                        window.location.replace(window.location.pathname + '?t=' + Date.now() + '#bilgi-bul');
+                        window.location.replace(window.location.pathname + '?t=' + Date.now() + '#' + (box.dataset.anchor || ''));
                     } else {
                         window.setTimeout(poll, 1500);
                     }

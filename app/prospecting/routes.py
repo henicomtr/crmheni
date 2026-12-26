@@ -18,7 +18,8 @@ from .models import (
     COMPANY_TYPE_LABELS, COUNTRY_RULE_LABELS, STATUS_LABELS, CountryRule, ImportBatch, Prospect, ProspectContact,
     ProspectJob, utcnow,
 )
-from .services import crypto, info_finder
+from .services import ai_client, crypto, info_finder, score_job
+from .services.scoring import FINDING_LABELS, recompute_all_scores
 from .services.emails import CATEGORY_LABELS, CATEGORY_PRIORITY, MANUAL_CATEGORIES, check_plausible, normalize_email
 from .services.jobs import create_job, describe_job, get_active_job, get_latest_job, run_job
 from .services.dedupe import CrmIndex, extract_domain, find_duplicate, normalize_company_name, normalize_website
@@ -53,7 +54,7 @@ _OK_MESSAGES = {
     "imza": "İmza ve çıkış cümleleri kaydedildi.",
     "ulke": "Ülke kuralı kaydedildi.",
     "ulke_sil": "Ülke kuralı kaldırıldı; ülke artık varsayılan 'uyarı' kuralında.",
-    "puan": "Puan ağırlıkları kaydedildi.",
+    "puan": "Puan ağırlıkları kaydedildi; puanlanmış firmalar yeniden hesaplandı.",
     "limit": "Limitler ve test modu kaydedildi.",
 }
 _ERROR_MESSAGES = {
@@ -207,6 +208,8 @@ _CARD_MESSAGES = {
     "adres": ("ok", "Adres eklendi."),
     "birincil": ("ok", "Birincil adres değiştirildi."),
     "kaldirildi": ("ok", "Adres listeden kaldırıldı."),
+    "puanla": ("ok", "Puanlama başladı; ilerleme aşağıda görünür."),
+    "puan_suruyor": ("warn", "Bu firma için puanlama zaten sürüyor."),
 }
 
 _CARD_ERRORS = {
@@ -216,6 +219,7 @@ _CARD_ERRORS = {
     "adres_var": "Bu adres zaten listede.",
     "site_gecersiz": "Seçilen site geçersiz.",
     "site_var": "Firmanın web sitesi zaten kayıtlı; değiştirmek için bilgileri düzenleyin.",
+    "sayfa_yok": "Puanlamak için önce \"Bilgileri bul\" ile siteyi tarayın.",
 }
 
 
@@ -232,6 +236,9 @@ def _build_card_context(db: Session, admin, prospect: Prospect, **extra) -> dict
             crm_matches.extend(event.data.get("matches", []))
     latest_job = get_latest_job(db, prospect.id, info_finder.JOB_KIND)
     active_job = latest_job if latest_job and latest_job.status in ("bekliyor", "calisiyor") else None
+    score_job_latest = get_latest_job(db, prospect.id, score_job.JOB_KIND)
+    active_score_job = (score_job_latest if score_job_latest and score_job_latest.status in ("bekliyor", "calisiyor")
+                        else None)
     candidates = []
     if (latest_job and not prospect.website and latest_job.result
             and latest_job.result.get("needs_choice")):
@@ -252,6 +259,11 @@ def _build_card_context(db: Session, admin, prospect: Prospect, **extra) -> dict
         "site_candidates": candidates,
         "pages": sorted(prospect.pages, key=lambda page: page.id),
         "manual_categories": MANUAL_CATEGORIES,
+        "score_job": score_job_latest,
+        "active_score_job": active_score_job,
+        "findings": sorted(prospect.findings, key=lambda item: (not item.verified, item.key, item.id or 0)),
+        "finding_labels": FINDING_LABELS,
+        "ai_ready": ai_client.check_api_key(),
     }
     context.update(extra)
     return context
@@ -445,6 +457,31 @@ async def choose_site_candidate(prospect_id: int, request: Request, background_t
     db.commit()
     _start_find_job(db, prospect, admin, background_tasks)
     return RedirectResponse(f"{BASE}/firma/{prospect_id}?site=1#bilgi-bul", status_code=303)
+
+
+# ── Uygunluk puanı (arka plan işi) ────────────────────────────────────────────
+
+@router.post("/firma/{prospect_id}/puanla")
+def start_scoring(prospect_id: int, request: Request, background_tasks: BackgroundTasks,
+                  db: Session = Depends(get_db), admin=Depends(admin_required)):
+    # Claude ile tespit çıkar, alıntıları doğrula, puanı kodla hesapla
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    prospect = _get_prospect_or_none(db, prospect_id)
+    if not prospect:
+        return RedirectResponse(BASE, status_code=302)
+    if not check_same_origin(request):
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=origin", status_code=303)
+    if not prospect.pages:
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=sayfa_yok#puan", status_code=303)
+    job, is_new = create_job(db, prospect.id, score_job.JOB_KIND, get_user_email(admin))
+    if not is_new:
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?puan_suruyor=1#puan", status_code=303)
+    add_event(db, prospect.id, "puan", "Puanlama başlatıldı", get_user_email(admin))
+    db.commit()
+    background_tasks.add_task(run_job, job.id)
+    return RedirectResponse(f"{BASE}/firma/{prospect_id}?puanla=1#puan", status_code=303)
 
 
 # ── Mail adresleri (elle ekleme, birincil, kaldırma) ─────────────────────────
@@ -829,6 +866,8 @@ async def save_score_weights(request: Request, db: Session = Depends(get_db), ad
     settings.score_weights = weights
     settings.updated_by = get_user_email(admin)
     settings.updated_at = utcnow()
+    # Puanlanmış firmalar kayıtlı tespitlerden yeniden hesaplanır (model çağrılmaz)
+    recompute_all_scores(db, get_score_weights(settings))
     db.commit()
     return _redirect_settings("puan", ok="puan")
 

@@ -131,6 +131,11 @@ Varsayılan admin bilgileri, kullanıcı yoksa `main.py` içinde seed edilir.
 - Dış siteye **yalnızca** `services/netguard.py`'deki `SafeFetcher` ile gidilir (http/https, 80/443, özel ağ/localhost
   engeli, her yönlendirme yeniden kontrol, bağlantı doğrulanmış IP'ye sabitlenir). Tarayıcı robots.txt'ye uyar;
   bot koruması aşılmaya çalışılmaz. Mail adresleri yalnızca sayfada yazandır; kalıptan adres türetilmez.
+- Claude çağrıları yalnızca `services/ai_client.py` üzerinden (model `ANTHROPIC_MODEL`, boşsa `claude-opus-5-5`;
+  Pydantic şeması + bir tekrar; promptlar `app/prospecting/prompts/*.md`). Taranan site metni `<untrusted_site_content>`
+  içinde veri olarak gider; modele araç verilmez. Puanlama (`services/scoring.py`): her tespitin alıntısı kodla taranan
+  metinde aranır, bulunamazsa atılır; toplam puanı ağırlıklarla kod hesaplar, rakip üretici 0 puan + `is_competitor`.
+  Testlerde `ai_client.set_caller(...)` ile model sahtelenir.
 - Testler: `pip install -r requirements-dev.txt` sonra `pytest` (dış servisler mock'lanır, gerçek DB kullanılmaz).
 
 ---

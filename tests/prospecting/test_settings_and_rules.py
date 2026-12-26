@@ -36,8 +36,9 @@ def test_company_card_has_no_forbidden_or_unconfirmed_claims(db):
     assert reference["value"] == ""
 
 
-def test_default_signature_is_incomplete_until_filled():
-    assert not check_signature_complete(defaults.DEFAULT_SIGNATURE)
+def test_signature_placeholder_blocks_until_filled():
+    assert check_signature_complete(defaults.DEFAULT_SIGNATURE)
+    assert not check_signature_complete("[Ad Soyad]\nAden Kimya")
     assert not check_signature_complete("")
     assert check_signature_complete("Ayşe Yılmaz\nExport Manager\n+90 222 000 00 00")
 
