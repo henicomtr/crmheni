@@ -1,14 +1,15 @@
 """Ayarların ilk değerleri.
 
 Bilgi kartı, aden reposundaki sahibin onayladığı facts/company.yaml dosyasından
-(2026-10-08 / 2026-11-14 onayları) doldurulmuştur. Değerler İngilizce yazılır;
+(2026-10-08 / 2026-11-14 onayları) doldurulmuştur; unvan ve numune
+politikası sahibin 2026-12-26 kararıdır. Değerler İngilizce yazılır;
 model taslağı hangi dilde yazarsa yazsın anlamı bu metinlerden alır.
 Ayarlar ekranından değiştirilebilir; boş bırakılan alan taslağa girmez.
 """
 
 DEFAULT_COMPANY_CARD = [
     {"key": "company", "label": "Şirket",
-     "value": "Aden Kozmetik Kimya A.Ş. (Aden Kimya), detergent capsule manufacturer, "
+     "value": "Aden Kimya A.Ş., detergent capsule manufacturer, "
               "Eskişehir Organized Industrial Zone, Türkiye. Founded 2013."},
     {"key": "products", "label": "Ürün",
      "value": "Dishwasher detergent capsules and laundry detergent capsules."},
@@ -34,8 +35,8 @@ DEFAULT_COMPANY_CARD = [
      "value": "Ice Fresh from stock: dispatch in 1-2 days. Private label first order: about 1 month "
               "for packaging artwork and printing, then about 7 days for filling and dispatch."},
     {"key": "samples", "label": "Numune politikası",
-     "value": "Samples are free (courier paid by Aden Kimya) for B2B buyers who have agreed pricing "
-              "and commercial details, when only product quality approval remains."},
+     "value": "Samples are sent free of charge once pricing and the other commercial details "
+              "have been agreed."},
     {"key": "documents", "label": "Belgeler",
      "value": "SDS, TDS, COA, Certificate of Origin, invoice and packing list provided. "
               "Incoterms: EXW, FOB, CIF, DAP."},
@@ -58,7 +59,7 @@ DEFAULT_FORBIDDEN_CLAIMS = "\n".join([
 DEFAULT_SIGNATURE = "\n".join([
     "Melih Tolu",
     "Kurumsal İlişkiler Yöneticisi",
-    "Aden Kimya",
+    "Aden Kimya A.Ş.",
     "M +90 505 299 81 31",
     "T +90 222 228 21 67",
     "A 75. Yıl OSB, 14. Cd. No:17, 26170 Odunpazarı / Eskişehir, Türkiye",
