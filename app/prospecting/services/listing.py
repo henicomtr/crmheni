@@ -1,7 +1,7 @@
 """Firma listesi sorgusu (filtreler, sıralama) ve Excel'e aktarma."""
 import io
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
 
@@ -18,6 +18,15 @@ CLOSED_STATUSES = (ProspectStatus.MUSTERI, ProspectStatus.OLUMSUZ)
 def get_local_today() -> date:
     # Hatırlatma tarihleri Türkiye saatine göre değerlendirilir
     return datetime.now(LOCAL_TZ).date()
+
+
+def format_local_datetime(value: Optional[datetime], pattern: str = "%d.%m.%Y %H:%M") -> str:
+    # Veritabanındaki UTC zamanı (tz'siz) Türkiye saatiyle yaz
+    if not value:
+        return ""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(LOCAL_TZ).strftime(pattern)
 
 
 @dataclass
@@ -123,7 +132,8 @@ def build_export_xlsx(db: Session, prospects: list) -> bytes:
     sheet = workbook.active
     sheet.title = "Firmalar"
     headers = ["Firma", "Ülke", "Şehir", "Web sitesi", "Firma tipi", "Rakip", "Puan", "Durum",
-               "Birincil e-posta", "Tedarikçi formu", "Hatırlatma", "Son gönderim", "Not", "Eklenme"]
+               "Birincil e-posta", "Tedarikçi formu", "Hatırlatma", "Son gönderim", "CRM müşteri no", "Not",
+               "Eklenme"]
     sheet.append(headers)
     for cell in sheet[1]:
         cell.font = Font(bold=True)
@@ -141,11 +151,12 @@ def build_export_xlsx(db: Session, prospects: list) -> bytes:
             get_primary_email(prospect),
             prospect.supplier_form_url or "",
             prospect.reminder_date,
-            sent_at.strftime("%Y-%m-%d %H:%M") if sent_at else "",
+            format_local_datetime(sent_at, "%Y-%m-%d %H:%M"),
+            prospect.customer_id or "",
             prospect.note or "",
             prospect.created_at.strftime("%Y-%m-%d") if prospect.created_at else "",
         ])
-    widths = [34, 16, 16, 30, 16, 8, 8, 16, 30, 30, 12, 17, 40, 12]
+    widths = [34, 16, 16, 30, 16, 8, 8, 16, 30, 30, 12, 17, 14, 40, 12]
     for index, width in enumerate(widths, start=1):
         sheet.column_dimensions[sheet.cell(row=1, column=index).column_letter].width = width
     sheet.freeze_panes = "A2"

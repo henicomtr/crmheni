@@ -60,7 +60,7 @@
 {% if check.recent_send %}
 <div class="pb-alert pb-alert-warn">
     <strong>Son {{ settings.cooldown_days }} günde bu firmaya mail gitti:</strong>
-    {{ check.recent_send.created_at.strftime('%d.%m.%Y %H:%M') }} UTC → {{ check.recent_send.to_email }}
+    {{ check.recent_send.created_at | pb_local }} → {{ check.recent_send.to_email }}
     ({{ send_status_labels.get(check.recent_send.status, check.recent_send.status) }}).
     Göndermek için aşağıya gerekçe yazın.
 </div>

@@ -6,7 +6,7 @@
 <div class="pb-header">
     <div>
         <h1 class="pb-title">{{ batch.filename }}</h1>
-        <p class="pb-subtitle">{{ batch.rows | length }} satır · yükleyen {{ batch.created_by }} · {{ batch.created_at.strftime('%d.%m.%Y %H:%M') }} UTC</p>
+        <p class="pb-subtitle">{{ batch.rows | length }} satır · yükleyen {{ batch.created_by }} · {{ batch.created_at | pb_local }}</p>
     </div>
     <div class="pb-actions">
         <a href="/esk/musteri-bulma/yukle" class="pb-btn">Başka dosya yükle</a>

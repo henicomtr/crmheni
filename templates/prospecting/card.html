@@ -10,6 +10,7 @@
             {{ prospect.country | country_name }}{% if prospect.city %} · {{ prospect.city }}{% endif %}
             · <span class="pb-badge">{{ pb_status_labels.get(prospect.status, prospect.status) }}</span>
             {% if prospect.is_competitor %}<span class="pb-badge pb-badge-stop">Rakip üretici</span>{% endif %}
+            {% if linked_customer %}<a class="pb-badge pb-badge-ok" href="/esk/customers/edit/{{ linked_customer.id }}">CRM müşterisi #{{ linked_customer.id }}</a>{% endif %}
         </p>
     </div>
     <div class="pb-actions"><a href="/esk/musteri-bulma" class="pb-btn">← Firma listesi</a></div>
@@ -77,7 +78,7 @@
             </div>
             {% elif find_job %}
             <p class="pb-hint" style="margin:0 0 4px">
-                Son çalışma: {{ (find_job.finished_at or find_job.created_at).strftime('%d.%m.%Y %H:%M') }} UTC —
+                Son çalışma: {{ (find_job.finished_at or find_job.created_at) | pb_local }} —
                 {% if find_job.status == 'hata' %}<span class="pb-badge pb-badge-stop">Hata</span>{% elif find_job.status == 'yarida_kaldi' %}<span class="pb-badge pb-badge-warn">Yarıda kaldı</span>{% endif %}
                 {{ find_job.message }}
             </p>
@@ -227,7 +228,7 @@
                 </tbody>
             </table>
             <p class="pb-hint" style="font-size:12px;margin:8px 0 0">
-                Puanı kod hesaplar (Ayarlar → Puan ağırlıkları). {{ prospect.scored_at.strftime('%d.%m.%Y %H:%M') if prospect.scored_at else '' }} UTC
+                Puanı kod hesaplar (Ayarlar → Puan ağırlıkları). {{ prospect.scored_at | pb_local }}
                 {% if prospect.score_breakdown.model %}· {{ prospect.score_breakdown.model }}{% endif %}
                 {% if prospect.score_breakdown.truncated %}· uzun sayfalar kısaltılarak incelendi{% endif %}
             </p>
@@ -385,7 +386,7 @@
                 {{ language_labels.get(draft.language, draft.language) }} · {{ offer_labels.get(draft.offer_type, draft.offer_type) }}
                 · İstek: {{ ask_labels.get(draft.ask_type or 'otomatik', draft.ask_type) }}
                 · {{ origin_labels.get(draft.origin, draft.origin) }}{% if draft.model %} ({{ draft.model }}){% endif %}
-                · {{ draft.created_at.strftime('%d.%m.%Y %H:%M') }} UTC
+                · {{ draft.created_at | pb_local }}
                 {% if draft.instruction %}<br>Not: “{{ draft.instruction }}”{% endif %}
             </p>
 
@@ -439,7 +440,7 @@
             <div class="pb-send-box">
                 {% if draft_send %}
                 <p style="margin:0"><span class="pb-badge {% if draft_send.status == 'gonderildi' %}pb-badge-ok{% elif draft_send.status == 'belirsiz' %}pb-badge-warn{% endif %}">{{ send_status_labels.get(draft_send.status, draft_send.status) }}</span>
-                    Bu sürüm {% if draft_send.is_test %}test adresine {% endif %}{{ draft_send.created_at.strftime('%d.%m.%Y %H:%M') }} UTC'de gönderim kaydı aldı; aynı sürüm {% if draft_send.is_test %}test adresine {% endif %}ikinci kez gönderilmez.
+                    Bu sürüm {% if draft_send.is_test %}test adresine {% endif %}{{ draft_send.created_at | pb_local }} tarihinde gönderim kaydı aldı; aynı sürüm {% if draft_send.is_test %}test adresine {% endif %}ikinci kez gönderilmez.
                     {% if draft_send.is_test %}Firmaya göndermek için Ayarlar'dan test modunu kapatın; aynı sürüm o zaman gerçek alıcıya gönderilebilir.{% endif %}</p>
                 {% elif send_check %}
                     {% if send_check.blockers %}
@@ -461,7 +462,7 @@
                         {% endif %}
                     </div>
                     <p class="pb-hint" style="margin:6px 0 0">"Gönder…" önce son onay ekranını açar; mail ancak orada onaylanınca gider.</p>
-                    {% if draft_test_send %}<p class="pb-hint" style="margin:6px 0 0">Bu sürüm daha önce test adresine gönderildi ({{ draft_test_send.created_at.strftime('%d.%m.%Y %H:%M') }} UTC).</p>{% endif %}
+                    {% if draft_test_send %}<p class="pb-hint" style="margin:6px 0 0">Bu sürüm daha önce test adresine gönderildi ({{ draft_test_send.created_at | pb_local }}).</p>{% endif %}
                 {% endif %}
             </div>
 
@@ -508,7 +509,7 @@
                     {% for item in drafts %}
                     <li>
                         <div class="pb-version-head">
-                            <div><strong>v{{ item.version }}</strong> · {{ origin_labels.get(item.origin, item.origin) }} · {{ language_labels.get(item.language, item.language) }} · {{ item.created_at.strftime('%d.%m.%Y %H:%M') }}{% if item.created_by %} · {{ item.created_by }}{% endif %}
+                            <div><strong>v{{ item.version }}</strong> · {{ origin_labels.get(item.origin, item.origin) }} · {{ language_labels.get(item.language, item.language) }} · {{ item.created_at | pb_local }}{% if item.created_by %} · {{ item.created_by }}{% endif %}
                                 {% if item.instruction %}<br><span class="pb-hint">“{{ item.instruction }}”</span>{% endif %}</div>
                             {% if not loop.first %}
                             <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/taslak/{{ item.id }}/geri-al" data-once>
@@ -539,7 +540,7 @@
                         <div>
                             <span class="pb-badge {% if row.status == 'gonderildi' %}pb-badge-ok{% elif row.status == 'belirsiz' %}pb-badge-warn{% elif row.status == 'hata' %}pb-badge-stop{% endif %}">{{ send_status_labels.get(row.status, row.status) }}</span>
                             {% if row.is_test %}<span class="pb-badge pb-badge-warn">test</span>{% endif %}
-                            {{ row.created_at.strftime('%d.%m.%Y %H:%M') }} UTC → <strong>{{ row.delivered_to }}</strong>{% if row.is_test and row.to_email != row.delivered_to %} <span class="pb-hint">(gerçek alıcı: {{ row.to_email }})</span>{% endif %}
+                            {{ row.created_at | pb_local }} → <strong>{{ row.delivered_to }}</strong>{% if row.is_test and row.to_email != row.delivered_to %} <span class="pb-hint">(gerçek alıcı: {{ row.to_email }})</span>{% endif %}
                             <div class="pb-hint">{{ row.subject }}{% if row.sent_by %} · {{ row.sent_by }}{% endif %}</div>
                             {% if row.override_reason %}<div class="pb-hint">30 gün kuralı gerekçesi: “{{ row.override_reason }}”</div>{% endif %}
                             {% if row.error %}<div class="pb-hint">{{ row.error }}</div>{% endif %}
@@ -574,6 +575,40 @@
         </div>
         {% endif %}
 
+        <div class="pb-card" id="crm-musteri">
+            <h2 class="pb-card-title">CRM müşterisi</h2>
+            {% if linked_customer %}
+            <p style="margin:0 0 10px">
+                Bağlı müşteri: <a class="pb-link" href="/esk/customers/edit/{{ linked_customer.id }}">#{{ linked_customer.id }} {{ linked_customer.name }}</a>
+                {% if linked_customer.email %}<span class="pb-hint">· {{ linked_customer.email }}</span>{% endif %}
+            </p>
+            <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/musteri-baglantisi/kaldir"
+                  data-confirm="Bağlantı kaldırılsın mı? CRM'deki müşteri kaydı silinmez." data-once>
+                <button class="pb-btn" type="submit">Bağlantıyı kaldır</button>
+            </form>
+            {% else %}
+            <p class="pb-hint" style="margin:0 0 10px">
+                Firma müşteriye dönüştüyse CRM'de kaydını açın. Ad, ülke, birincil adres ve kişi adı aktarılır; web, şehir ve adres müşteri notuna yazılır. Durum "Müşteri" olur.
+            </p>
+            {% if customer_candidates %}
+            <div class="pb-alert pb-alert-warn" style="margin:0 0 10px">
+                CRM'de benzer müşteri var; aynı firmaysa yeni kayıt açmak yerine bağlayın:
+                {% for customer in customer_candidates %}
+                <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/musteriye-cevir" class="pb-send-row" data-once>
+                    <input type="hidden" name="customer_id" value="{{ customer.id }}">
+                    <span><a class="pb-link" href="/esk/customers/edit/{{ customer.id }}">#{{ customer.id }} {{ customer.name }}</a>{% if customer.country %} · {{ customer.country }}{% endif %}{% if customer.email %} · {{ customer.email }}{% endif %}</span>
+                    <button class="pb-btn" type="submit">Buna bağla</button>
+                </form>
+                {% endfor %}
+            </div>
+            {% endif %}
+            <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/musteriye-cevir"
+                  data-confirm="CRM'de yeni müşteri kaydı açılsın mı?" data-once>
+                <button class="pb-btn pb-btn-primary" type="submit">Müşteri kaydı aç</button>
+            </form>
+            {% endif %}
+        </div>
+
         <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/durum" class="pb-card">
             <h2 class="pb-card-title">Durum ve hatırlatma</h2>
             <div class="pb-form-grid">
@@ -603,7 +638,7 @@
     <ul class="pb-timeline">
         {% for event in events %}
         <li>
-            <div class="pb-timeline-meta">{{ event.created_at.strftime('%d.%m.%Y %H:%M') }} UTC · {{ event.user_email or 'sistem' }}</div>
+            <div class="pb-timeline-meta">{{ event.created_at | pb_local }} · {{ event.user_email or 'sistem' }}</div>
             <div class="pb-timeline-text {% if event.kind == 'not' %}pb-timeline-note{% endif %}">{{ event.summary }}</div>
         </li>
         {% else %}

@@ -19,7 +19,7 @@ from .models import (
     COMPANY_TYPE_LABELS, COUNTRY_RULE_LABELS, STATUS_LABELS, ConsentRecord, CountryRule, EmailDraft, ImportBatch,
     OutgoingEmail, Prospect, ProspectContact, ProspectJob, ProspectStatus, SendStatus, utcnow,
 )
-from .services import ai_client, crypto, donotcontact, draft_job, info_finder, score_job, sending
+from .services import ai_client, conversion, crypto, donotcontact, draft_job, info_finder, score_job, sending
 from .services.drafting import (
     ASK_LABELS, LANGUAGE_LABELS, MAX_BODY_CHARS, MAX_INSTRUCTION_CHARS, MAX_SUBJECT_CHARS, OFFER_LABELS,
     ORIGIN_LABELS, compose_full_body, copy_draft_fields, count_words, get_card_facts, get_latest_draft,
@@ -34,7 +34,7 @@ from .services.importer import (
     get_missing_required, guess_mapping, parse_upload, validate_rows,
 )
 from .services.listing import (
-    ListFilters, build_export_xlsx, count_due_reminders, get_country_options, get_local_today,
+    ListFilters, build_export_xlsx, count_due_reminders, format_local_datetime, get_country_options, get_local_today,
     get_primary_email, query_prospects,
 )
 from .services.settings_service import (
@@ -51,6 +51,7 @@ templates.env.globals.update(
 )
 templates.env.globals["pb_contact_category_labels"] = CATEGORY_LABELS
 templates.env.filters["country_name"] = get_country_name
+templates.env.filters["pb_local"] = format_local_datetime
 
 BASE = "/esk/musteri-bulma"
 
@@ -236,6 +237,13 @@ _CARD_MESSAGES = {
     "izin": ("ok", "İzin / iş ilişkisi kaydı eklendi."),
     "izin_silindi": ("ok", "İzin kaydı silindi."),
     "kisi_silindi": ("ok", "Kişi silindi; adresin yalnızca hash'i \"bir daha yazma\" listesinde kaldı."),
+    "kisi_silindi_crm": ("warn", "Kişi bu modülden silindi; adresin yalnızca hash'i \"bir daha yazma\" listesinde kaldı. "
+                                 "Bağlı CRM müşteri kaydında bu adres hâlâ duruyor; gerekiyorsa Müşteriler ekranından "
+                                 "elle silin."),
+    "musteri_acildi": ("ok", "CRM'de müşteri kaydı açıldı ve firma \"Müşteri\" durumuna geçti."),
+    "musteri_baglandi": ("ok", "Firma CRM'deki mevcut müşteriye bağlandı ve \"Müşteri\" durumuna geçti."),
+    "musteri_zaten": ("warn", "Bu firma zaten bir CRM müşterisine bağlı; yeni kayıt açılmadı."),
+    "musteri_kaldirildi": ("ok", "Müşteri bağlantısı kaldırıldı; CRM'deki müşteri kaydı silinmedi."),
 }
 
 _CARD_ERRORS = {
@@ -254,6 +262,7 @@ _CARD_ERRORS = {
     "taslak_yok": "Taslak bulunamadı.",
     "smtp": "Mail gönderilemedi; sebebi aşağıda \"Gönderimler\" bölümünde. Mail gitmediği için onayla yeniden gönderebilirsiniz.",
     "gonderim_yok": "Gönderim kaydı bulunamadı.",
+    "musteri_yok": "Seçilen müşteri kaydı bulunamadı.",
     "izin_gecersiz": "İzin kaydı için tür, geçerli bir tarih ve açıklama gerekli.",
     "adres_engelli": "Bu adres \"bir daha yazma\" listesinde; eklenmedi.",
 }
@@ -300,6 +309,8 @@ def _build_card_context(db: Session, admin, prospect: Prospect, **extra) -> dict
         "findings": sorted(prospect.findings, key=lambda item: (not item.verified, item.key, item.id or 0)),
         "finding_labels": FINDING_LABELS,
         "ai_ready": ai_client.check_api_key(),
+        "linked_customer": conversion.get_linked_customer(db, prospect),
+        "customer_candidates": [] if prospect.customer_id else conversion.find_customer_candidates(db, prospect),
     }
     context.update(_build_draft_context(db, prospect))
     context.update(_build_send_context(db, prospect, context["draft"]))
@@ -956,12 +967,57 @@ def delete_person(prospect_id: int, contact_id: int, request: Request, db: Sessi
     contact = _get_contact_or_none(db, prospect_id, contact_id)
     if not contact or not check_same_origin(request):
         return RedirectResponse(f"{BASE}/firma/{prospect_id}#adresler", status_code=303)
+    still_in_crm = conversion.customer_has_email(db, contact.prospect, contact.email)
     summary = donotcontact.delete_person(db, contact, get_user_email(admin))
     # Zaman çizelgesine adres yazılmaz
     add_event(db, prospect_id, "kisi_sil", "Kişi silindi: adres ve ad kayıtlardan temizlendi, adresin hash'i "
               "\"bir daha yazma\" listesine eklendi.", get_user_email(admin), data={"temizlenen": summary})
     db.commit()
-    return RedirectResponse(f"{BASE}/firma/{prospect_id}?kisi_silindi=1#adresler", status_code=303)
+    flag = "kisi_silindi_crm" if still_in_crm else "kisi_silindi"
+    return RedirectResponse(f"{BASE}/firma/{prospect_id}?{flag}=1#adresler", status_code=303)
+
+
+# ── CRM müşterisine çevirme ───────────────────────────────────────────────────
+
+@router.post("/firma/{prospect_id}/musteriye-cevir")
+async def convert_prospect_to_customer(prospect_id: int, request: Request, db: Session = Depends(get_db),
+                                       admin=Depends(admin_required)):
+    # Yeni CRM müşterisi aç veya seçilen mevcut müşteriye bağla
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    prospect = _get_prospect_or_none(db, prospect_id)
+    if not prospect:
+        return RedirectResponse(BASE, status_code=302)
+    if not check_same_origin(request):
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=origin", status_code=303)
+    form = await request.form()
+    existing_id = None
+    if "customer_id" in form:
+        # "Buna bağla" formu: geçersiz numara yeni kayıt açmaya dönüşmez
+        existing_id = _parse_int(form.get("customer_id"), 1, 2**31 - 1)
+        if existing_id is None:
+            return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=musteri_yok#crm-musteri", status_code=303)
+    result = conversion.convert_to_customer(db, prospect, get_user_email(admin), existing_customer_id=existing_id)
+    flags = {"olusturuldu": "musteri_acildi=1", "baglandi": "musteri_baglandi=1",
+             "zaten": "musteri_zaten=1", "bulunamadi": "hata=musteri_yok"}
+    return RedirectResponse(f"{BASE}/firma/{prospect_id}?{flags[result.code]}#crm-musteri", status_code=303)
+
+
+@router.post("/firma/{prospect_id}/musteri-baglantisi/kaldir")
+def unlink_prospect_customer(prospect_id: int, request: Request, db: Session = Depends(get_db),
+                             admin=Depends(admin_required)):
+    # Bağlantıyı kaldır; müşteri kaydı CRM'de kalır
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    prospect = _get_prospect_or_none(db, prospect_id)
+    if not prospect:
+        return RedirectResponse(BASE, status_code=302)
+    if not check_same_origin(request):
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=origin", status_code=303)
+    conversion.unlink_customer(db, prospect, get_user_email(admin))
+    return RedirectResponse(f"{BASE}/firma/{prospect_id}?musteri_kaldirildi=1#crm-musteri", status_code=303)
 
 
 # ── Excel / CSV yükleme ───────────────────────────────────────────────────────

@@ -153,6 +153,10 @@ Varsayılan admin bilgileri, kullanıcı yoksa `main.py` içinde seed edilir.
   Testlerde `sending.set_dependencies(smtp_ssl_factory=..., imap_factory=...)` ile sunucular sahtelenir.
 - "Kişiyi sil" (`services/donotcontact.py`): adres/ad modülün tüm tablolarından `[silindi]` ile temizlenir, adresin
   yalnızca SHA-256 hash'i `prospect_do_not_contact`'ta kalır; yeniden taramada listedeki adres kaydedilmez.
+  CRM'deki `customers` kaydına dokunmaz (bağlı müşteride adres varsa ekranda uyarı çıkar).
+- Müşteriye çevirme (`services/conversion.py`): kartta "Müşteri kaydı aç" yeni `Customer` açar veya benzer müşteriye
+  bağlar; bağlantı yalnızca `prospects.customer_id` (ON DELETE SET NULL). Bağlantıyı kaldırmak müşteriyi silmez.
+- Ekranda saatler `pb_local` filtresiyle Türkiye saatinde gösterilir; veritabanında UTC (tz'siz) tutulur.
 - Testler: `pip install -r requirements-dev.txt` sonra `pytest` (dış servisler mock'lanır, gerçek DB kullanılmaz).
 
 ---
