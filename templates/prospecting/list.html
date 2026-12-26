@@ -9,32 +9,94 @@
         <p class="pb-subtitle">Firma listesi → bilgi bulma → puan → taslak → onaylı gönderim</p>
     </div>
     <div class="pb-actions">
+        <a href="/esk/musteri-bulma/firma/yeni" class="pb-btn pb-btn-primary">+ Firma ekle</a>
+        <a href="/esk/musteri-bulma/yukle" class="pb-btn">Excel / CSV yükle</a>
+        <a href="/esk/musteri-bulma/disa-aktar{% if export_query %}?{{ export_query }}{% endif %}" class="pb-btn">Excel'e aktar</a>
         <a href="/esk/musteri-bulma/ayarlar" class="pb-btn">Ayarlar</a>
     </div>
 </div>
 
+<nav class="pb-tabs">
+    <a href="/esk/musteri-bulma" class="pb-tab {% if filters.view != 'hatirlatma' %}active{% endif %}">Tüm firmalar</a>
+    <a href="/esk/musteri-bulma?gorunum=hatirlatma" class="pb-tab {% if filters.view == 'hatirlatma' %}active{% endif %}">
+        Bugün hatırlatılacaklar {% if due_count %}<span class="pb-badge pb-badge-warn">{{ due_count }}</span>{% endif %}
+    </a>
+</nav>
+
+<form method="get" class="pb-card pb-filters">
+    {% if filters.view %}<input type="hidden" name="gorunum" value="{{ filters.view }}">{% endif %}
+    <div class="pb-form-group">
+        <label class="pb-label" for="q">Ara</label>
+        <input class="pb-input" id="q" name="q" value="{{ filters.search }}" placeholder="Firma, alan adı, şehir">
+    </div>
+    <div class="pb-form-group">
+        <label class="pb-label" for="ulke">Ülke</label>
+        <select class="pb-select" id="ulke" name="ulke">
+            <option value="">Tümü</option>
+            {% for code, name in country_options %}<option value="{{ code }}" {% if filters.country == code %}selected{% endif %}>{{ name }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="pb-form-group">
+        <label class="pb-label" for="durum">Durum</label>
+        <select class="pb-select" id="durum" name="durum">
+            <option value="">Tümü</option>
+            {% for key, label in pb_status_labels.items() %}<option value="{{ key }}" {% if filters.status == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="pb-form-group">
+        <label class="pb-label" for="tip">Firma tipi</label>
+        <select class="pb-select" id="tip" name="tip">
+            <option value="">Tümü</option>
+            {% for key, label in pb_company_type_labels.items() %}<option value="{{ key }}" {% if filters.company_type == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="pb-form-group">
+        <label class="pb-label" for="puan">En az puan</label>
+        <input class="pb-input" id="puan" name="puan" inputmode="numeric" value="{{ filters.min_score if filters.min_score is not none else '' }}">
+    </div>
+    <div class="pb-form-group pb-filter-buttons">
+        <button class="pb-btn pb-btn-primary" type="submit">Filtrele</button>
+        <a class="pb-btn" href="/esk/musteri-bulma{% if filters.view %}?gorunum={{ filters.view }}{% endif %}">Temizle</a>
+    </div>
+</form>
+
 <div class="pb-card">
+    <p class="pb-hint" style="margin:0 0 10px">{{ prospects | length }} firma{% if prospects | length >= 500 %} (ilk 500 gösteriliyor; filtreleri daraltın){% endif %}</p>
     {% if prospects %}
     <div class="pb-table-wrap">
         <table class="pb-table">
             <thead>
-                <tr><th>Firma</th><th>Ülke</th><th>Tip</th><th>Puan</th><th>Durum</th></tr>
+                <tr><th>Firma</th><th>Ülke</th><th>Tip</th><th>Puan</th><th>Durum</th><th>E-posta</th><th>Hatırlatma</th></tr>
             </thead>
             <tbody>
                 {% for prospect in prospects %}
                 <tr class="{% if prospect.is_competitor %}pb-muted{% endif %}">
-                    <td>{{ prospect.name }}</td>
-                    <td>{{ prospect.country | country_name }}</td>
-                    <td>{{ pb_company_type_labels.get(prospect.company_type or 'bilinmiyor', prospect.company_type) }}</td>
+                    <td>
+                        <a href="/esk/musteri-bulma/firma/{{ prospect.id }}" class="pb-link"><strong>{{ prospect.name }}</strong></a>
+                        {% if prospect.domain %}<div class="pb-hint" style="margin:0">{{ prospect.domain }}</div>{% endif %}
+                    </td>
+                    <td>{{ prospect.country | country_name }}{% if prospect.city %}<div class="pb-hint" style="margin:0">{{ prospect.city }}</div>{% endif %}</td>
+                    <td>
+                        {{ pb_company_type_labels.get(prospect.company_type or 'bilinmiyor', prospect.company_type) }}
+                        {% if prospect.is_competitor %}<span class="pb-badge pb-badge-stop">Rakip</span>{% endif %}
+                    </td>
                     <td>{{ prospect.score if prospect.score is not none else '—' }}</td>
                     <td><span class="pb-badge">{{ pb_status_labels.get(prospect.status, prospect.status) }}</span></td>
+                    <td style="font-size:12px">{{ get_primary_email(prospect) or '—' }}</td>
+                    <td style="font-size:12px">
+                        {% if prospect.reminder_date %}
+                        <span class="{% if prospect.reminder_date <= today %}pb-badge pb-badge-warn{% endif %}">{{ prospect.reminder_date.strftime('%d.%m.%Y') }}</span>
+                        {% else %}—{% endif %}
+                    </td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
+    {% elif filters.view == 'hatirlatma' %}
+    <div class="pb-empty">Bugün hatırlatılacak firma yok.</div>
     {% else %}
-    <div class="pb-empty">Henüz firma yok. Excel/CSV yükleme ve elle ekleme bir sonraki adımda eklenecek.</div>
+    <div class="pb-empty">Firma bulunamadı. <a href="/esk/musteri-bulma/yukle" class="pb-link">Excel/CSV yükleyin</a> veya <a href="/esk/musteri-bulma/firma/yeni" class="pb-link">elle ekleyin</a>.</div>
     {% endif %}
 </div>
 {% endblock %}

@@ -15,6 +15,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.append(ROOT)
 
+# app.database içe aktarıldığında .env'deki gerçek veritabanına engine kurulmasın
+os.environ["DATABASE_URL"] = "sqlite://"
+
 from app.prospecting.db import ProspectBase  # noqa: E402
 from app.prospecting import models  # noqa: E402,F401
 

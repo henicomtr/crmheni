@@ -1,0 +1,26 @@
+{% extends "admin_layout.html" %}
+{% block topbar_title %}Müşteri Bulma — Dosya yükle{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/css/prospecting.css">
+
+<div class="pb-header">
+    <div>
+        <h1 class="pb-title">Excel / CSV yükle</h1>
+        <p class="pb-subtitle">Sonraki ekranda sütunları eşleyip satır satır önizleme görürsünüz. Onaylamadan hiçbir kayıt açılmaz.</p>
+    </div>
+    <div class="pb-actions"><a href="/esk/musteri-bulma" class="pb-btn">← Firma listesi</a></div>
+</div>
+
+{% if error %}<div class="pb-alert pb-alert-error">{{ error }}</div>{% endif %}
+
+<form method="post" action="/esk/musteri-bulma/yukle" enctype="multipart/form-data" class="pb-card">
+    <div class="pb-form-group">
+        <label class="pb-label" for="file">Dosya (.xlsx veya .csv, en fazla 5 MB / 2000 satır)</label>
+        <input class="pb-input" id="file" name="file" type="file" accept=".xlsx,.csv" required>
+    </div>
+    <p class="pb-hint">İlk dolu satır başlık kabul edilir; Excel'de yalnızca ilk sayfa okunur.
+        Alanlar: {% for key, label, required in fields %}{{ label }}{% if required %} (zorunlu){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}.
+        Ülke Türkçe, İngilizce veya yerel adıyla ya da iki harfli kodla yazılabilir (Almanya, Germany, Deutschland, DE).</p>
+    <div style="margin-top:14px"><button class="pb-btn pb-btn-primary" type="submit">Yükle ve önizle</button></div>
+</form>
+{% endblock %}

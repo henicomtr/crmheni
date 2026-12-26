@@ -1,0 +1,140 @@
+{% extends "admin_layout.html" %}
+{% block topbar_title %}Müşteri Bulma — {{ prospect.name }}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/css/prospecting.css">
+
+<div class="pb-header">
+    <div>
+        <h1 class="pb-title">{{ prospect.name }}</h1>
+        <p class="pb-subtitle">
+            {{ prospect.country | country_name }}{% if prospect.city %} · {{ prospect.city }}{% endif %}
+            · <span class="pb-badge">{{ pb_status_labels.get(prospect.status, prospect.status) }}</span>
+            {% if prospect.is_competitor %}<span class="pb-badge pb-badge-stop">Rakip üretici</span>{% endif %}
+        </p>
+    </div>
+    <div class="pb-actions"><a href="/esk/musteri-bulma" class="pb-btn">← Firma listesi</a></div>
+</div>
+
+{% if message %}<div class="pb-alert pb-alert-{{ message[0] }}">{{ message[1] }}</div>{% endif %}
+{% if error_message %}<div class="pb-alert pb-alert-error">{{ error_message }}</div>{% endif %}
+{% if crm_matches %}
+<div class="pb-alert pb-alert-warn">
+    CRM'de benzer kayıt var:
+    {% for match in crm_matches %}
+    <a class="pb-link" href="{% if match.kind == 'Müşteri' %}/esk/customers/edit/{{ match.id }}{% else %}/esk/requests/{{ match.id }}{% endif %}">{{ match.kind }} #{{ match.id }} {{ match.name }}</a>{% if not loop.last %}, {% endif %}
+    {% endfor %}
+    — yazmadan önce kontrol edin.
+</div>
+{% endif %}
+
+<div class="pb-card-grid">
+    {# ── Sol: bilgiler, adresler, puan ve kanıtlar ── #}
+    <div>
+        <div class="pb-card">
+            <h2 class="pb-card-title">Firma bilgileri</h2>
+            <dl class="pb-dl">
+                <dt>Web sitesi</dt>
+                <dd>{% if prospect.website %}<a class="pb-link" href="{{ prospect.website }}" target="_blank" rel="noopener noreferrer">{{ prospect.domain or prospect.website }}</a>{% else %}Bilinmiyor{% endif %}</dd>
+                <dt>Adres</dt><dd>{{ prospect.address or '—' }}</dd>
+                <dt>Not</dt><dd>{{ prospect.note or '—' }}</dd>
+                <dt>Eklenme</dt><dd>{{ prospect.created_at.strftime('%d.%m.%Y') }} · {{ prospect.created_by or '' }} ({{ prospect.source }})</dd>
+            </dl>
+            {% if prospect.supplier_form_url %}
+            <div class="pb-alert pb-alert-ok" style="margin:12px 0 0">
+                <strong>Tedarikçi formu var:</strong>
+                <a class="pb-link" href="{{ prospect.supplier_form_url }}" target="_blank" rel="noopener noreferrer">{{ prospect.supplier_form_url }}</a>
+            </div>
+            {% endif %}
+            <details class="pb-details" {% if edit_errors %}open{% endif %}>
+                <summary>Bilgileri düzenle</summary>
+                {% if edit_errors %}<div class="pb-alert pb-alert-error">{% for error in edit_errors %}{{ error }}<br>{% endfor %}</div>{% endif %}
+                <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/duzenle">
+                    {% set values = prospect %}
+                    {% include "prospecting/_prospect_fields.html" %}
+                    <div style="margin-top:14px"><button class="pb-btn pb-btn-primary" type="submit">Kaydet</button></div>
+                </form>
+            </details>
+        </div>
+
+        <div class="pb-card">
+            <h2 class="pb-card-title">Mail adresleri</h2>
+            {% if prospect.contacts %}
+            <table class="pb-table">
+                <thead><tr><th>Adres</th><th>Tür</th><th>Kaynak</th></tr></thead>
+                <tbody>
+                    {% for contact in prospect.contacts %}
+                    <tr>
+                        <td>{{ contact.email }}{% if contact.is_primary %} <span class="pb-badge pb-badge-ok">Birincil</span>{% endif %}</td>
+                        <td>{{ contact.category }}</td>
+                        <td style="font-size:12px">{% if contact.source_url %}<a class="pb-link" href="{{ contact.source_url }}" target="_blank" rel="noopener noreferrer">kaynak</a> · {% endif %}{{ contact.found_at.strftime('%d.%m.%Y') }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% else %}
+            <p class="pb-hint" style="margin:0">Henüz adres yok. "Bilgileri bul" ve elle adres ekleme 3. adımda gelecek.</p>
+            {% endif %}
+        </div>
+
+        <div class="pb-card">
+            <h2 class="pb-card-title">Uygunluk puanı {% if prospect.score is not none %}<span class="pb-badge">{{ prospect.score }}/100</span>{% endif %}</h2>
+            <p class="pb-hint" style="margin:0">Puan ve kanıtlar 4. adımda gelecek.</p>
+        </div>
+    </div>
+
+    {# ── Sağ: ülke kuralı, taslak/gönderim, durum ── #}
+    <div>
+        <div class="pb-card">
+            <h2 class="pb-card-title">Ülke kuralı</h2>
+            {% if country_rule == 'once_izin' %}
+            <div class="pb-alert pb-alert-error" style="margin:0"><strong>Önce izin.</strong> Bu ülkede izin veya mevcut iş ilişkisi kaydı olmadan mail gönderilemez. Telefon, tedarikçi formu veya fuar teması tercih edin.</div>
+            {% elif country_rule == 'serbest' %}
+            <div class="pb-alert pb-alert-ok" style="margin:0"><strong>Serbest.</strong></div>
+            {% else %}
+            <div class="pb-alert pb-alert-warn" style="margin:0"><strong>Uyarı.</strong> Bu ülke için doğrulanmış kural yok; göndermeden önce alıcının iş adresi olduğundan emin olun.</div>
+            {% endif %}
+        </div>
+
+        <div class="pb-card">
+            <h2 class="pb-card-title">Mail taslağı</h2>
+            <p class="pb-hint" style="margin:0">"Mail hazırla" 5. adımda, "Gönder" 6. adımda gelecek.</p>
+        </div>
+
+        <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/durum" class="pb-card">
+            <h2 class="pb-card-title">Durum ve hatırlatma</h2>
+            <div class="pb-form-grid">
+                <div class="pb-form-group">
+                    <label class="pb-label" for="status">Durum</label>
+                    <select class="pb-select" id="status" name="status">
+                        {% for key, label in pb_status_labels.items() %}<option value="{{ key }}" {% if prospect.status == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                    </select>
+                </div>
+                <div class="pb-form-group">
+                    <label class="pb-label" for="reminder_date">Hatırlatma tarihi</label>
+                    <input class="pb-input" id="reminder_date" name="reminder_date" type="date" value="{{ prospect.reminder_date.isoformat() if prospect.reminder_date else '' }}">
+                </div>
+            </div>
+            <div style="margin-top:14px"><button class="pb-btn pb-btn-primary" type="submit">Kaydet</button></div>
+        </form>
+    </div>
+</div>
+
+{# ── Alt: zaman çizelgesi ── #}
+<div class="pb-card" id="zaman-cizelgesi">
+    <h2 class="pb-card-title">Zaman çizelgesi</h2>
+    <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/not" class="pb-note-form">
+        <textarea class="pb-textarea" name="text" rows="2" placeholder="Not ekle (telefon görüşmesi, fuar teması…)" required></textarea>
+        <button class="pb-btn" type="submit">Not ekle</button>
+    </form>
+    <ul class="pb-timeline">
+        {% for event in events %}
+        <li>
+            <div class="pb-timeline-meta">{{ event.created_at.strftime('%d.%m.%Y %H:%M') }} UTC · {{ event.user_email or 'sistem' }}</div>
+            <div class="pb-timeline-text {% if event.kind == 'not' %}pb-timeline-note{% endif %}">{{ event.summary }}</div>
+        </li>
+        {% else %}
+        <li class="pb-hint">Kayıt yok.</li>
+        {% endfor %}
+    </ul>
+</div>
+{% endblock %}

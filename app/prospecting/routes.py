@@ -1,9 +1,11 @@
 """Müşteri Bulma modülünün admin route'ları (/esk/musteri-bulma/...)."""
 import re
+from datetime import date
 from typing import Optional
+from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
@@ -13,11 +15,20 @@ from . import defaults
 from .countries import get_country_choices, get_country_name, normalize_country
 from .deps import check_access, check_same_origin, get_user_email
 from .models import (
-    COMPANY_TYPE_LABELS, COUNTRY_RULE_LABELS, STATUS_LABELS, CountryRule, Prospect, utcnow,
+    COMPANY_TYPE_LABELS, COUNTRY_RULE_LABELS, STATUS_LABELS, CountryRule, ImportBatch, Prospect, utcnow,
 )
 from .services import crypto
+from .services.dedupe import CrmIndex, extract_domain, find_duplicate, normalize_company_name, normalize_website
+from .services.importer import (
+    IMPORT_FIELDS, MAX_FILE_BYTES, ImportFileError, clean_mapping, commit_import, create_prospect,
+    get_missing_required, guess_mapping, parse_upload, validate_rows,
+)
+from .services.listing import (
+    ListFilters, build_export_xlsx, count_due_reminders, get_country_options, get_local_today,
+    get_primary_email, query_prospects,
+)
 from .services.settings_service import (
-    check_signature_complete, get_score_weights, get_settings, set_country_rule,
+    add_event, check_signature_complete, get_country_rule, get_score_weights, get_settings, set_country_rule,
 )
 
 router = APIRouter(prefix="/esk/musteri-bulma")
@@ -87,18 +98,347 @@ def _parse_int(value, minimum: int, maximum: int) -> Optional[int]:
 
 @router.get("", response_class=HTMLResponse)
 def show_prospect_list(request: Request, db: Session = Depends(get_db), admin=Depends(admin_required)):
-    # Firma listesi (Adım 2'de filtreler, yükleme ve elle ekleme gelecek)
+    # Filtreli firma listesi + "bugün hatırlatılacaklar" görünümü
     redirect = check_access(admin)
     if redirect:
         return redirect
-    prospects = (db.query(Prospect)
-                 .order_by(Prospect.is_competitor.asc(), Prospect.score.desc().nullslast(),
-                           Prospect.created_at.desc())
-                 .limit(500).all())
+    filters = ListFilters.from_query(request.query_params)
+    prospects = query_prospects(db, filters)
     return templates.TemplateResponse(request, "prospecting/list.html", {
         "current_user": admin,
         "prospects": prospects,
+        "filters": filters,
+        "export_query": urlencode(filters.to_query()),
+        "due_count": count_due_reminders(db),
+        "country_options": get_country_options(db),
+        "today": get_local_today(),
+        "get_primary_email": get_primary_email,
     })
+
+
+@router.get("/disa-aktar")
+def export_prospects(request: Request, db: Session = Depends(get_db), admin=Depends(admin_required)):
+    # Listeyi mevcut filtrelerle Excel'e aktar
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    filters = ListFilters.from_query(request.query_params)
+    content = build_export_xlsx(db, query_prospects(db, filters, limit=10000))
+    filename = f"musteri-bulma-{get_local_today().isoformat()}.xlsx"
+    return Response(content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+# ── Elle firma ekleme ─────────────────────────────────────────────────────────
+
+def _read_prospect_form(form) -> dict:
+    # Firma formunu oku ve doğrula; {"values": ..., "errors": [...], "country": kod, "domain": ...}
+    values = {key: (form.get(key) or "").strip() for key in ("name", "country", "website", "city", "address", "note")}
+    errors = []
+    if not values["name"]:
+        errors.append("Firma adı zorunlu.")
+    elif len(values["name"]) > 300:
+        errors.append("Firma adı 300 karakterden uzun olamaz.")
+    country = normalize_country(values["country"])
+    if not country:
+        errors.append("Ülke seçin.")
+    domain = None
+    if values["website"]:
+        domain = extract_domain(values["website"])
+        if not domain:
+            errors.append("Web sitesi geçersiz veya firma sitesi değil (sosyal medya, pazar yeri vb.).")
+    return {"values": values, "errors": errors, "country": country, "domain": domain}
+
+
+@router.get("/firma/yeni", response_class=HTMLResponse)
+def show_new_prospect_form(request: Request, admin=Depends(admin_required)):
+    # Elle tek firma ekleme formu
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    return templates.TemplateResponse(request, "prospecting/new.html", {
+        "current_user": admin, "values": {}, "errors": [], "country_choices": get_country_choices(),
+    })
+
+
+@router.post("/firma/yeni", response_class=HTMLResponse)
+async def create_prospect_manually(request: Request, db: Session = Depends(get_db), admin=Depends(admin_required)):
+    # Elle firma ekle; mükerrerse yeni kayıt açmadan mevcut kartı göster
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    form = await request.form()
+    parsed = _read_prospect_form(form)
+    if not check_same_origin(request):
+        parsed["errors"].append(_ERROR_MESSAGES["origin"])
+    if parsed["errors"]:
+        return templates.TemplateResponse(request, "prospecting/new.html", {
+            "current_user": admin, "values": parsed["values"], "errors": parsed["errors"],
+            "country_choices": get_country_choices(),
+        }, status_code=400)
+    values = parsed["values"]
+    duplicate = find_duplicate(db, parsed["domain"], normalize_company_name(values["name"]), parsed["country"])
+    if duplicate:
+        return RedirectResponse(f"{BASE}/firma/{duplicate.id}?mukerrer=1", status_code=303)
+    crm_matches = CrmIndex(db).find(parsed["domain"], normalize_company_name(values["name"]))
+    prospect = create_prospect(
+        db, name=values["name"], country=parsed["country"], website=values["website"], city=values["city"],
+        address=values["address"], note=values["note"], source="elle", user_email=get_user_email(admin),
+        origin_text="elle", crm_matches=crm_matches,
+    )
+    db.commit()
+    return RedirectResponse(f"{BASE}/firma/{prospect.id}", status_code=303)
+
+
+# ── Firma kartı ───────────────────────────────────────────────────────────────
+
+_CARD_MESSAGES = {
+    "mukerrer": ("warn", "Bu firma zaten kayıtlı; yeni kayıt açılmadı."),
+    "kaydedildi": ("ok", "Firma bilgileri kaydedildi."),
+    "durum": ("ok", "Durum ve hatırlatma kaydedildi."),
+    "not": ("ok", "Not eklendi."),
+}
+
+
+def _get_prospect_or_none(db: Session, prospect_id: int) -> Optional[Prospect]:
+    # Firma kartı için kaydı ilişkileriyle getir
+    return db.get(Prospect, prospect_id)
+
+
+@router.get("/firma/{prospect_id}", response_class=HTMLResponse)
+def show_prospect_card(prospect_id: int, request: Request, db: Session = Depends(get_db),
+                       admin=Depends(admin_required)):
+    # Firma kartı: solda bilgiler/puan/kanıtlar, sağda taslak ve gönderim, altta zaman çizelgesi
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    prospect = _get_prospect_or_none(db, prospect_id)
+    if not prospect:
+        return RedirectResponse(BASE, status_code=302)
+    message = None
+    for key, (kind, text) in _CARD_MESSAGES.items():
+        if request.query_params.get(key):
+            message = (kind, text)
+    crm_matches = []
+    for event in prospect.events:
+        if event.kind == "crm_benzer" and event.data:
+            crm_matches.extend(event.data.get("matches", []))
+    return templates.TemplateResponse(request, "prospecting/card.html", {
+        "current_user": admin,
+        "prospect": prospect,
+        "message": message,
+        "error_message": _ERROR_MESSAGES.get(request.query_params.get("hata", "")),
+        "edit_errors": [],
+        "events": sorted(prospect.events, key=lambda event: event.created_at, reverse=True),
+        "crm_matches": crm_matches,
+        "country_rule": get_country_rule(db, prospect.country),
+        "country_choices": get_country_choices(),
+        "today": get_local_today(),
+    })
+
+
+@router.post("/firma/{prospect_id}/duzenle", response_class=HTMLResponse)
+async def update_prospect(prospect_id: int, request: Request, db: Session = Depends(get_db),
+                          admin=Depends(admin_required)):
+    # Firma bilgilerini düzenle; başka bir kayıtla çakışırsa kaydetme
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    prospect = _get_prospect_or_none(db, prospect_id)
+    if not prospect:
+        return RedirectResponse(BASE, status_code=302)
+    if not check_same_origin(request):
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=origin", status_code=303)
+    form = await request.form()
+    parsed = _read_prospect_form(form)
+    values = parsed["values"]
+    if not parsed["errors"]:
+        duplicate = find_duplicate(db, parsed["domain"], normalize_company_name(values["name"]),
+                                   parsed["country"], exclude_id=prospect.id)
+        if duplicate:
+            parsed["errors"].append(f"Bu bilgilerle başka bir kayıt var: {duplicate.name} (#{duplicate.id}).")
+    if parsed["errors"]:
+        return templates.TemplateResponse(request, "prospecting/card.html", {
+            "current_user": admin, "prospect": prospect, "message": None, "error_message": None,
+            "edit_errors": parsed["errors"],
+            "events": sorted(prospect.events, key=lambda event: event.created_at, reverse=True),
+            "crm_matches": [], "country_rule": get_country_rule(db, prospect.country),
+            "country_choices": get_country_choices(), "today": get_local_today(),
+        }, status_code=400)
+
+    changes = []
+    new_values = {
+        "name": values["name"], "country": parsed["country"], "website": normalize_website(values["website"]),
+        "city": values["city"] or None, "address": values["address"] or None, "note": values["note"] or None,
+    }
+    labels = {"name": "ad", "country": "ülke", "website": "web", "city": "şehir", "address": "adres", "note": "not"}
+    for key, value in new_values.items():
+        if getattr(prospect, key) != value:
+            changes.append(labels[key])
+            setattr(prospect, key, value)
+    if changes:
+        prospect.name_normalized = normalize_company_name(prospect.name)
+        prospect.domain = parsed["domain"]
+        add_event(db, prospect.id, "duzenlendi", "Bilgiler düzenlendi: " + ", ".join(changes),
+                  get_user_email(admin))
+        db.commit()
+    return RedirectResponse(f"{BASE}/firma/{prospect_id}?kaydedildi=1", status_code=303)
+
+
+@router.post("/firma/{prospect_id}/durum")
+async def update_prospect_status(prospect_id: int, request: Request, db: Session = Depends(get_db),
+                                 admin=Depends(admin_required)):
+    # Durum ve hatırlatma tarihini elle güncelle
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    prospect = _get_prospect_or_none(db, prospect_id)
+    if not prospect:
+        return RedirectResponse(BASE, status_code=302)
+    if not check_same_origin(request):
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=origin", status_code=303)
+    form = await request.form()
+    status = form.get("status") or prospect.status
+    if status not in STATUS_LABELS:
+        status = prospect.status
+    reminder_raw = (form.get("reminder_date") or "").strip()
+    try:
+        reminder = date.fromisoformat(reminder_raw) if reminder_raw else None
+    except ValueError:
+        reminder = prospect.reminder_date
+    parts = []
+    if status != prospect.status:
+        parts.append(f"Durum: {STATUS_LABELS[prospect.status]} → {STATUS_LABELS[status]}")
+        prospect.status = status
+    if reminder != prospect.reminder_date:
+        parts.append(f"Hatırlatma: {reminder.strftime('%d.%m.%Y')}" if reminder else "Hatırlatma kaldırıldı")
+        prospect.reminder_date = reminder
+    if parts:
+        add_event(db, prospect.id, "durum", "; ".join(parts), get_user_email(admin))
+        db.commit()
+    return RedirectResponse(f"{BASE}/firma/{prospect_id}?durum=1", status_code=303)
+
+
+@router.post("/firma/{prospect_id}/not")
+async def add_prospect_note(prospect_id: int, request: Request, db: Session = Depends(get_db),
+                            admin=Depends(admin_required)):
+    # Zaman çizelgesine serbest not ekle
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    prospect = _get_prospect_or_none(db, prospect_id)
+    if not prospect:
+        return RedirectResponse(BASE, status_code=302)
+    if not check_same_origin(request):
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=origin", status_code=303)
+    form = await request.form()
+    text = (form.get("text") or "").strip()[:5000]
+    if text:
+        add_event(db, prospect.id, "not", text, get_user_email(admin))
+        db.commit()
+    return RedirectResponse(f"{BASE}/firma/{prospect_id}?not=1#zaman-cizelgesi", status_code=303)
+
+
+# ── Excel / CSV yükleme ───────────────────────────────────────────────────────
+
+@router.get("/yukle", response_class=HTMLResponse)
+def show_upload_form(request: Request, admin=Depends(admin_required)):
+    # Dosya yükleme ekranı
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    return templates.TemplateResponse(request, "prospecting/upload.html", {
+        "current_user": admin, "error": None, "fields": IMPORT_FIELDS,
+    })
+
+
+@router.post("/yukle", response_class=HTMLResponse)
+async def upload_file(request: Request, file: UploadFile = File(...), db: Session = Depends(get_db),
+                      admin=Depends(admin_required)):
+    # Dosyayı ayrıştır, ham satırları sakla, eşleme/önizleme ekranına geç
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    error = None
+    if not check_same_origin(request):
+        error = _ERROR_MESSAGES["origin"]
+    else:
+        content = await file.read(MAX_FILE_BYTES + 1)
+        try:
+            headers, rows = parse_upload(file.filename or "", content)
+        except ImportFileError as exc:
+            error = str(exc)
+    if error:
+        return templates.TemplateResponse(request, "prospecting/upload.html", {
+            "current_user": admin, "error": error, "fields": IMPORT_FIELDS,
+        }, status_code=400)
+    batch = ImportBatch(filename=(file.filename or "dosya")[:300], headers=headers, rows=rows,
+                        mapping=guess_mapping(headers), created_by=get_user_email(admin))
+    db.add(batch)
+    db.commit()
+    return RedirectResponse(f"{BASE}/yukle/{batch.id}", status_code=303)
+
+
+@router.get("/yukle/{batch_id}", response_class=HTMLResponse)
+def show_import_preview(batch_id: int, request: Request, db: Session = Depends(get_db),
+                        admin=Depends(admin_required)):
+    # Sütun eşleme + satır satır önizleme; aktarılmışsa sonuç özeti
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    batch = db.get(ImportBatch, batch_id)
+    if not batch:
+        return RedirectResponse(f"{BASE}/yukle", status_code=302)
+    mapping = batch.mapping or {}
+    missing = get_missing_required(mapping)
+    checks = [] if missing or batch.status == "aktarildi" else validate_rows(db, batch.rows, mapping)
+    return templates.TemplateResponse(request, "prospecting/import_preview.html", {
+        "current_user": admin,
+        "batch": batch,
+        "fields": IMPORT_FIELDS,
+        "mapping": mapping,
+        "missing": missing,
+        "checks": checks,
+        "importable_count": sum(1 for check in checks if check.is_importable),
+        "error_count": sum(1 for check in checks if check.errors),
+        "duplicate_count": sum(1 for check in checks
+                               if check.duplicate_of is not None or check.duplicate_in_file is not None),
+    })
+
+
+@router.post("/yukle/{batch_id}/esle")
+async def save_import_mapping(batch_id: int, request: Request, db: Session = Depends(get_db),
+                              admin=Depends(admin_required)):
+    # Kullanıcının seçtiği sütun eşlemesini kaydet ve önizlemeyi yenile
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    batch = db.get(ImportBatch, batch_id)
+    if not batch or batch.status == "aktarildi" or not check_same_origin(request):
+        return RedirectResponse(f"{BASE}/yukle/{batch_id}", status_code=303)
+    form = await request.form()
+    batch.mapping = clean_mapping({key: form.get(f"map__{key}") for key, _l, _r in IMPORT_FIELDS},
+                                  len(batch.headers))
+    db.commit()
+    return RedirectResponse(f"{BASE}/yukle/{batch_id}", status_code=303)
+
+
+@router.post("/yukle/{batch_id}/aktar")
+async def run_import(batch_id: int, request: Request, db: Session = Depends(get_db),
+                     admin=Depends(admin_required)):
+    # Sağlam satırları içe al (aynı dosya ikinci kez aktarılmaz)
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    batch = db.get(ImportBatch, batch_id)
+    if not batch or not check_same_origin(request):
+        return RedirectResponse(f"{BASE}/yukle/{batch_id}", status_code=303)
+    if batch.status != "aktarildi" and not get_missing_required(batch.mapping or {}):
+        # Eşzamanlı iki isteğe karşı satırı kilitle (PostgreSQL'de FOR UPDATE)
+        db.query(ImportBatch).filter(ImportBatch.id == batch_id).with_for_update().first()
+        db.refresh(batch)
+        commit_import(db, batch, get_user_email(admin))
+    return RedirectResponse(f"{BASE}/yukle/{batch_id}", status_code=303)
 
 
 # ── Ayarlar ───────────────────────────────────────────────────────────────────

@@ -1,0 +1,31 @@
+{# Firma formu alanları — yeni kayıt ve düzenleme ortak. values: dict veya Prospect #}
+<div class="pb-form-grid">
+    <div class="pb-form-group full">
+        <label class="pb-label" for="name">Firma adı *</label>
+        <input class="pb-input" id="name" name="name" required maxlength="300" value="{{ values.name or '' }}">
+    </div>
+    <div class="pb-form-group">
+        <label class="pb-label" for="country">Ülke *</label>
+        <select class="pb-select" id="country" name="country" required>
+            <option value="">Seçin…</option>
+            {% for code, name in country_choices %}<option value="{{ code }}" {% if (values.country or '') | upper == code %}selected{% endif %}>{{ name }}</option>{% endfor %}
+        </select>
+    </div>
+    <div class="pb-form-group">
+        <label class="pb-label" for="city">Şehir</label>
+        <input class="pb-input" id="city" name="city" value="{{ values.city or '' }}">
+    </div>
+    <div class="pb-form-group full">
+        <label class="pb-label" for="website">Web sitesi</label>
+        <input class="pb-input" id="website" name="website" value="{{ values.website or '' }}" placeholder="ornek.com">
+        <p class="pb-hint">Bilinmiyorsa boş bırakın; "Bilgileri bul" adımında aranır.</p>
+    </div>
+    <div class="pb-form-group full">
+        <label class="pb-label" for="address">Adres</label>
+        <textarea class="pb-textarea" id="address" name="address" rows="2">{{ values.address or '' }}</textarea>
+    </div>
+    <div class="pb-form-group full">
+        <label class="pb-label" for="note">Not</label>
+        <textarea class="pb-textarea" id="note" name="note" rows="2">{{ values.note or '' }}</textarea>
+    </div>
+</div>

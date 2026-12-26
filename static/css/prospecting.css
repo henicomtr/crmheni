@@ -48,6 +48,34 @@
 
 .pb-empty { text-align: center; padding: 40px 20px; color: var(--text-secondary); font-size: 14px; }
 
+.pb-link { color: var(--text-primary); text-decoration: underline; text-decoration-color: var(--border-dark); text-underline-offset: 2px; }
+.pb-link:hover { text-decoration-color: var(--dark); }
+
+.pb-filters { display: grid; grid-template-columns: 2fr repeat(4, 1fr) auto; gap: 12px; align-items: end; padding: 16px 18px; }
+.pb-filter-buttons { flex-direction: row; gap: 6px; }
+.pb-form-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.pb-card-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.pb-dl { display: grid; grid-template-columns: 110px 1fr; gap: 8px 12px; margin: 0; font-size: 13px; }
+.pb-dl dt { color: var(--text-muted); font-weight: 600; }
+.pb-dl dd { margin: 0; word-break: break-word; }
+.pb-details { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; }
+.pb-details summary { cursor: pointer; font-size: 13px; font-weight: 600; margin-bottom: 12px; }
+
+.pb-note-form { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 16px; }
+.pb-timeline { list-style: none; margin: 0; padding: 0; }
+.pb-timeline li { padding: 10px 0 10px 16px; border-left: 2px solid var(--border); position: relative; }
+.pb-timeline li::before { content: ""; position: absolute; left: -5px; top: 15px; width: 8px; height: 8px; border-radius: 50%; background: var(--border-dark); }
+.pb-timeline-meta { font-size: 11px; color: var(--text-muted); }
+.pb-timeline-text { font-size: 13px; white-space: pre-line; margin-top: 2px; }
+.pb-timeline-note { background: var(--surface-2); padding: 6px 10px; border-radius: var(--radius-sm); }
+
+@media (max-width: 1100px) {
+    .pb-filters { grid-template-columns: repeat(3, 1fr); }
+    .pb-card-grid { grid-template-columns: 1fr; }
+}
+
 @media (max-width: 760px) {
-    .pb-form-grid { grid-template-columns: 1fr; }
+    .pb-form-grid, .pb-form-grid-3, .pb-filters { grid-template-columns: 1fr; }
+    .pb-note-form { flex-direction: column; }
 }

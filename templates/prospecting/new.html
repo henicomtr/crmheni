@@ -1,0 +1,20 @@
+{% extends "admin_layout.html" %}
+{% block topbar_title %}Müşteri Bulma — Firma ekle{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/css/prospecting.css">
+
+<div class="pb-header">
+    <div>
+        <h1 class="pb-title">Firma ekle</h1>
+        <p class="pb-subtitle">Aynı alan adına veya aynı ad + ülkeye sahip firma varsa yeni kayıt açılmaz, mevcut kart açılır.</p>
+    </div>
+    <div class="pb-actions"><a href="/esk/musteri-bulma" class="pb-btn">← Firma listesi</a></div>
+</div>
+
+{% if errors %}<div class="pb-alert pb-alert-error">{% for error in errors %}{{ error }}<br>{% endfor %}</div>{% endif %}
+
+<form method="post" action="/esk/musteri-bulma/firma/yeni" class="pb-card">
+    {% include "prospecting/_prospect_fields.html" %}
+    <div style="margin-top:16px"><button class="pb-btn pb-btn-primary" type="submit">Ekle</button></div>
+</form>
+{% endblock %}

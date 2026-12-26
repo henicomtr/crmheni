@@ -1,0 +1,118 @@
+{% extends "admin_layout.html" %}
+{% block topbar_title %}Müşteri Bulma — İçe aktarma{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/css/prospecting.css">
+
+<div class="pb-header">
+    <div>
+        <h1 class="pb-title">{{ batch.filename }}</h1>
+        <p class="pb-subtitle">{{ batch.rows | length }} satır · yükleyen {{ batch.created_by }} · {{ batch.created_at.strftime('%d.%m.%Y %H:%M') }} UTC</p>
+    </div>
+    <div class="pb-actions">
+        <a href="/esk/musteri-bulma/yukle" class="pb-btn">Başka dosya yükle</a>
+        <a href="/esk/musteri-bulma" class="pb-btn">← Firma listesi</a>
+    </div>
+</div>
+
+{% if batch.status == 'aktarildi' %}
+{# ── Sonuç ── #}
+{% set result = batch.result or {} %}
+<div class="pb-alert pb-alert-ok">
+    İçe aktarma tamamlandı: <strong>{{ result.created | length }}</strong> firma eklendi,
+    <strong>{{ result.duplicates | length }}</strong> mükerrer atlandı,
+    <strong>{{ result.errors | length }}</strong> hatalı satır.
+</div>
+{% if result.errors %}
+<div class="pb-card">
+    <h2 class="pb-card-title">Hatalı satırlar (içeri alınmadı)</h2>
+    <table class="pb-table">
+        <thead><tr><th>Satır</th><th>Firma</th><th>Neden</th></tr></thead>
+        <tbody>{% for item in result.errors %}<tr><td>{{ item.row }}</td><td>{{ item.name }}</td><td>{{ item.reasons | join('; ') }}</td></tr>{% endfor %}</tbody>
+    </table>
+</div>
+{% endif %}
+{% if result.duplicates %}
+<div class="pb-card">
+    <h2 class="pb-card-title">Mükerrerler (yeni kayıt açılmadı)</h2>
+    <table class="pb-table">
+        <thead><tr><th>Satır</th><th>Firma</th><th>Mevcut kayıt</th></tr></thead>
+        <tbody>{% for item in result.duplicates %}
+            <tr><td>{{ item.row }}</td><td>{{ item.name }}</td>
+                <td>{% if item.prospect_id %}<a class="pb-link" href="/esk/musteri-bulma/firma/{{ item.prospect_id }}">{{ item.prospect_name }}</a>{% else %}Dosyada satır {{ item.same_as_row }} ile aynı{% endif %}</td></tr>
+        {% endfor %}</tbody>
+    </table>
+</div>
+{% endif %}
+{% if result.created %}
+<div class="pb-card">
+    <h2 class="pb-card-title">Eklenen firmalar</h2>
+    <table class="pb-table">
+        <thead><tr><th>Satır</th><th>Firma</th></tr></thead>
+        <tbody>{% for item in result.created %}<tr><td>{{ item.row }}</td><td><a class="pb-link" href="/esk/musteri-bulma/firma/{{ item.prospect_id }}">{{ item.name }}</a></td></tr>{% endfor %}</tbody>
+    </table>
+</div>
+{% endif %}
+
+{% else %}
+{# ── Sütun eşleme ── #}
+<form method="post" action="/esk/musteri-bulma/yukle/{{ batch.id }}/esle" class="pb-card">
+    <h2 class="pb-card-title">Sütun eşleme</h2>
+    <div class="pb-form-grid pb-form-grid-3">
+        {% for key, label, required in fields %}
+        <div class="pb-form-group">
+            <label class="pb-label" for="map__{{ key }}">{{ label }}{% if required %} *{% endif %}</label>
+            <select class="pb-select" id="map__{{ key }}" name="map__{{ key }}">
+                <option value="">— Kullanma —</option>
+                {% for header in batch.headers %}<option value="{{ loop.index0 }}" {% if mapping.get(key) == loop.index0 %}selected{% endif %}>{{ header }}</option>{% endfor %}
+            </select>
+        </div>
+        {% endfor %}
+    </div>
+    <div style="margin-top:14px"><button class="pb-btn" type="submit">Eşlemeyi uygula</button></div>
+</form>
+
+{% if missing %}
+<div class="pb-alert pb-alert-warn">Zorunlu alan eşlenmedi: {{ missing | join(', ') }}. Önizleme için eşlemeyi tamamlayın.</div>
+{% else %}
+<div class="pb-card">
+    <div class="pb-header" style="margin-bottom:12px">
+        <div>
+            <h2 class="pb-card-title" style="margin:0">Önizleme</h2>
+            <p class="pb-hint"><strong>{{ importable_count }}</strong> eklenecek · <strong>{{ duplicate_count }}</strong> mükerrer · <strong>{{ error_count }}</strong> hatalı</p>
+        </div>
+        <form method="post" action="/esk/musteri-bulma/yukle/{{ batch.id }}/aktar" onsubmit="this.querySelector('button').disabled=true">
+            <button class="pb-btn pb-btn-primary" type="submit" {% if not importable_count %}disabled{% endif %}>{{ importable_count }} firmayı içeri al</button>
+        </form>
+    </div>
+    <div class="pb-table-wrap">
+        <table class="pb-table">
+            <thead><tr><th>Satır</th><th>Durum</th><th>Firma</th><th>Ülke</th><th>Web</th><th>Şehir</th></tr></thead>
+            <tbody>
+                {% for check in checks %}
+                <tr class="{% if not check.is_importable %}pb-muted{% endif %}">
+                    <td>{{ check.row_number }}</td>
+                    <td>
+                        {% if check.errors %}
+                        <span class="pb-badge pb-badge-stop">Hatalı</span><div class="pb-hint" style="margin:2px 0 0">{{ check.errors | join('; ') }}</div>
+                        {% elif check.duplicate_of %}
+                        <span class="pb-badge pb-badge-warn">Mükerrer</span><div class="pb-hint" style="margin:2px 0 0"><a class="pb-link" href="/esk/musteri-bulma/firma/{{ check.duplicate_of.id }}" target="_blank">{{ check.duplicate_of.name }}</a></div>
+                        {% elif check.duplicate_in_file %}
+                        <span class="pb-badge pb-badge-warn">Dosyada tekrar</span><div class="pb-hint" style="margin:2px 0 0">Satır {{ check.duplicate_in_file }} ile aynı</div>
+                        {% else %}
+                        <span class="pb-badge pb-badge-ok">Eklenecek</span>
+                        {% endif %}
+                        {% if check.crm_matches %}<div class="pb-hint" style="margin:2px 0 0">CRM'de benzer: {% for m in check.crm_matches %}{{ m.kind }} #{{ m.id }}{% if not loop.last %}, {% endif %}{% endfor %}</div>{% endif %}
+                    </td>
+                    <td>{{ check.data.get('name', '') }}</td>
+                    <td>{{ check.data.get('country', '') }}{% if check.country_code %} <span class="pb-hint">({{ check.country_code }})</span>{% endif %}</td>
+                    <td style="font-size:12px">{{ check.domain or check.data.get('website', '') }}</td>
+                    <td>{{ check.data.get('city', '') }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}
