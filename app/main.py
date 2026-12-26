@@ -560,6 +560,10 @@ def _seed_admin():
 
 _seed_admin()
 
+# Müşteri Bulma: önceki süreçte yarım kalan arka plan işlerini işaretle (otomatik tekrar yok)
+from .prospecting.services.jobs import mark_interrupted_jobs
+mark_interrupted_jobs()
+
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import RedirectResponse

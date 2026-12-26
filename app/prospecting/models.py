@@ -138,7 +138,7 @@ class ProspectContact(ProspectBase):
     id = Column(Integer, primary_key=True)
     prospect_id = Column(Integer, ForeignKey("prospects.id", ondelete="CASCADE"), nullable=False, index=True)
     email = Column(String(320), nullable=False)
-    # satin_alma_kisi | satin_alma_departman | genel | diger
+    # satin_alma_kisi | satin_alma_departman | genel | kisi | diger | ilgisiz (services/emails.py)
     category = Column(String(30), nullable=False, default="diger")
     priority = Column(Integer, nullable=False, default=9)        # küçük = öncelikli
     person_name = Column(String(200), nullable=True)
@@ -161,7 +161,7 @@ class ProspectPage(ProspectBase):
     id = Column(Integer, primary_key=True)
     prospect_id = Column(Integer, ForeignKey("prospects.id", ondelete="CASCADE"), nullable=False, index=True)
     url = Column(String(1000), nullable=False)
-    page_kind = Column(String(30), nullable=True)                # ana | iletisim | hakkimizda | kunye | tedarikci | diger
+    page_kind = Column(String(30), nullable=True)                # ana | iletisim | kunye | tedarikci | hakkimizda | markalar
     title = Column(String(500), nullable=True)
     text = Column(Text, nullable=True)
     status_code = Column(Integer, nullable=True)

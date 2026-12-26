@@ -79,3 +79,19 @@
     .pb-form-grid, .pb-form-grid-3, .pb-filters { grid-template-columns: 1fr; }
     .pb-note-form { flex-direction: column; }
 }
+
+/* ── Bilgileri bul / adresler (Adım 3) ── */
+.pb-card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+.pb-card-head .pb-card-title { margin: 0; }
+.pb-progress { height: 8px; background: var(--surface-3); border-radius: 999px; overflow: hidden; margin-bottom: 8px; }
+.pb-progress-bar { height: 100%; background: var(--dark); transition: width .4s ease; }
+.pb-job-message { font-size: 12px; word-break: break-all; }
+.pb-candidates { border-top: 1px solid var(--border); margin-top: 12px; }
+.pb-candidate { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.pb-plain-list { margin: 0; padding-left: 18px; line-height: 1.7; word-break: break-all; }
+.pb-row-actions { white-space: nowrap; text-align: right; }
+.pb-row-actions form { display: inline; }
+.pb-supplier-form { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 18px; margin-bottom: 18px; border-radius: var(--radius-sm); background: var(--success-bg); color: var(--success); font-size: 13px; line-height: 1.5; border: 1px solid currentColor; }
+@media (max-width: 760px) {
+    .pb-supplier-form, .pb-candidate { flex-direction: column; align-items: stretch; }
+}

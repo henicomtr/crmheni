@@ -125,6 +125,12 @@ Varsayılan admin bilgileri, kullanıcı yoksa `main.py` içinde seed edilir.
   şifrelenir; anahtar `MAIL_ENCRYPTION_KEY` env'indedir, şifre hiçbir ekranda/logda gösterilmez.
 - Taslaklar yalnızca Ayarlar → Bilgi kartı'ndaki bilgileri kullanır; ilk değerler aden reposundaki `facts/company.yaml`'dan.
 - Env: `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `SERPAPI_KEY`, `MAIL_ENCRYPTION_KEY`.
+- Arka plan işleri: kuyruk yok; `services/jobs.py` iş satırını `prospect_jobs`'a yazar, FastAPI `BackgroundTasks` ile
+  aynı süreçte çalıştırır, ilerleme `/esk/musteri-bulma/is/{id}` JSON'undan sorgulanır (`static/js/prospecting.js`).
+  Açılışta süren işler `yarida_kaldi` olur, otomatik tekrar yok. Yeni iş türü = `register_job_handler(kind, fn)`.
+- Dış siteye **yalnızca** `services/netguard.py`'deki `SafeFetcher` ile gidilir (http/https, 80/443, özel ağ/localhost
+  engeli, her yönlendirme yeniden kontrol, bağlantı doğrulanmış IP'ye sabitlenir). Tarayıcı robots.txt'ye uyar;
+  bot koruması aşılmaya çalışılmaz. Mail adresleri yalnızca sayfada yazandır; kalıptan adres türetilmez.
 - Testler: `pip install -r requirements-dev.txt` sonra `pytest` (dış servisler mock'lanır, gerçek DB kullanılmaz).
 
 ---

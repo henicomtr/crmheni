@@ -4,8 +4,8 @@ from datetime import date
 from typing import Optional
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
@@ -15,9 +15,12 @@ from . import defaults
 from .countries import get_country_choices, get_country_name, normalize_country
 from .deps import check_access, check_same_origin, get_user_email
 from .models import (
-    COMPANY_TYPE_LABELS, COUNTRY_RULE_LABELS, STATUS_LABELS, CountryRule, ImportBatch, Prospect, utcnow,
+    COMPANY_TYPE_LABELS, COUNTRY_RULE_LABELS, STATUS_LABELS, CountryRule, ImportBatch, Prospect, ProspectContact,
+    ProspectJob, utcnow,
 )
-from .services import crypto
+from .services import crypto, info_finder
+from .services.emails import CATEGORY_LABELS, CATEGORY_PRIORITY, MANUAL_CATEGORIES, check_plausible, normalize_email
+from .services.jobs import create_job, describe_job, get_active_job, get_latest_job, run_job
 from .services.dedupe import CrmIndex, extract_domain, find_duplicate, normalize_company_name, normalize_website
 from .services.importer import (
     IMPORT_FIELDS, MAX_FILE_BYTES, ImportFileError, clean_mapping, commit_import, create_prospect,
@@ -38,6 +41,7 @@ templates.env.globals.update(
     pb_company_type_labels=COMPANY_TYPE_LABELS,
     pb_country_rule_labels=COUNTRY_RULE_LABELS,
 )
+templates.env.globals["pb_contact_category_labels"] = CATEGORY_LABELS
 templates.env.filters["country_name"] = get_country_name
 
 BASE = "/esk/musteri-bulma"
@@ -197,12 +201,60 @@ _CARD_MESSAGES = {
     "kaydedildi": ("ok", "Firma bilgileri kaydedildi."),
     "durum": ("ok", "Durum ve hatırlatma kaydedildi."),
     "not": ("ok", "Not eklendi."),
+    "bilgi": ("ok", "Bilgi bulma başladı; ilerleme aşağıda görünür."),
+    "suruyor": ("warn", "Bu firma için bilgi bulma zaten sürüyor."),
+    "site": ("ok", "Web sitesi seçildi; tarama başladı."),
+    "adres": ("ok", "Adres eklendi."),
+    "birincil": ("ok", "Birincil adres değiştirildi."),
+    "kaldirildi": ("ok", "Adres listeden kaldırıldı."),
+}
+
+_CARD_ERRORS = {
+    "adres_gecersiz": "Geçerli bir mail adresi girin.",
+    "adres_kullanissiz": "Bu adres kullanılamaz (örnek, no-reply veya dosya adı gibi görünüyor).",
+    "mx_yok": "Bu adresin alan adında mail sunucusu (MX kaydı) yok; adres eklenmedi.",
+    "adres_var": "Bu adres zaten listede.",
+    "site_gecersiz": "Seçilen site geçersiz.",
+    "site_var": "Firmanın web sitesi zaten kayıtlı; değiştirmek için bilgileri düzenleyin.",
 }
 
 
 def _get_prospect_or_none(db: Session, prospect_id: int) -> Optional[Prospect]:
     # Firma kartı için kaydı ilişkileriyle getir
     return db.get(Prospect, prospect_id)
+
+
+def _build_card_context(db: Session, admin, prospect: Prospect, **extra) -> dict:
+    # Firma kartı şablonunun ortak verileri
+    crm_matches = []
+    for event in prospect.events:
+        if event.kind == "crm_benzer" and event.data:
+            crm_matches.extend(event.data.get("matches", []))
+    latest_job = get_latest_job(db, prospect.id, info_finder.JOB_KIND)
+    active_job = latest_job if latest_job and latest_job.status in ("bekliyor", "calisiyor") else None
+    candidates = []
+    if (latest_job and not prospect.website and latest_job.result
+            and latest_job.result.get("needs_choice")):
+        candidates = latest_job.result.get("candidates") or []
+    context = {
+        "current_user": admin,
+        "prospect": prospect,
+        "message": None,
+        "error_message": None,
+        "edit_errors": [],
+        "events": sorted(prospect.events, key=lambda event: event.created_at, reverse=True),
+        "crm_matches": crm_matches,
+        "country_rule": get_country_rule(db, prospect.country),
+        "country_choices": get_country_choices(),
+        "today": get_local_today(),
+        "find_job": latest_job,
+        "active_job": active_job,
+        "site_candidates": candidates,
+        "pages": sorted(prospect.pages, key=lambda page: page.id),
+        "manual_categories": MANUAL_CATEGORIES,
+    }
+    context.update(extra)
+    return context
 
 
 @router.get("/firma/{prospect_id}", response_class=HTMLResponse)
@@ -219,22 +271,11 @@ def show_prospect_card(prospect_id: int, request: Request, db: Session = Depends
     for key, (kind, text) in _CARD_MESSAGES.items():
         if request.query_params.get(key):
             message = (kind, text)
-    crm_matches = []
-    for event in prospect.events:
-        if event.kind == "crm_benzer" and event.data:
-            crm_matches.extend(event.data.get("matches", []))
-    return templates.TemplateResponse(request, "prospecting/card.html", {
-        "current_user": admin,
-        "prospect": prospect,
-        "message": message,
-        "error_message": _ERROR_MESSAGES.get(request.query_params.get("hata", "")),
-        "edit_errors": [],
-        "events": sorted(prospect.events, key=lambda event: event.created_at, reverse=True),
-        "crm_matches": crm_matches,
-        "country_rule": get_country_rule(db, prospect.country),
-        "country_choices": get_country_choices(),
-        "today": get_local_today(),
-    })
+    error_code = request.query_params.get("hata", "")
+    return templates.TemplateResponse(request, "prospecting/card.html", _build_card_context(
+        db, admin, prospect, message=message,
+        error_message=_CARD_ERRORS.get(error_code) or _ERROR_MESSAGES.get(error_code),
+    ))
 
 
 @router.post("/firma/{prospect_id}/duzenle", response_class=HTMLResponse)
@@ -258,13 +299,9 @@ async def update_prospect(prospect_id: int, request: Request, db: Session = Depe
         if duplicate:
             parsed["errors"].append(f"Bu bilgilerle başka bir kayıt var: {duplicate.name} (#{duplicate.id}).")
     if parsed["errors"]:
-        return templates.TemplateResponse(request, "prospecting/card.html", {
-            "current_user": admin, "prospect": prospect, "message": None, "error_message": None,
-            "edit_errors": parsed["errors"],
-            "events": sorted(prospect.events, key=lambda event: event.created_at, reverse=True),
-            "crm_matches": [], "country_rule": get_country_rule(db, prospect.country),
-            "country_choices": get_country_choices(), "today": get_local_today(),
-        }, status_code=400)
+        return templates.TemplateResponse(request, "prospecting/card.html", _build_card_context(
+            db, admin, prospect, edit_errors=parsed["errors"],
+        ), status_code=400)
 
     changes = []
     new_values = {
@@ -337,6 +374,167 @@ async def add_prospect_note(prospect_id: int, request: Request, db: Session = De
         add_event(db, prospect.id, "not", text, get_user_email(admin))
         db.commit()
     return RedirectResponse(f"{BASE}/firma/{prospect_id}?not=1#zaman-cizelgesi", status_code=303)
+
+
+# ── Bilgileri bul (arka plan işi) ─────────────────────────────────────────────
+
+def _start_find_job(db: Session, prospect: Prospect, admin, background_tasks: BackgroundTasks) -> bool:
+    # Bilgi bulma işini aç ve arka planda başlat; zaten süren iş varsa False
+    job, is_new = create_job(db, prospect.id, info_finder.JOB_KIND, get_user_email(admin))
+    if is_new:
+        add_event(db, prospect.id, "bilgi_bul", "Bilgi bulma başlatıldı", get_user_email(admin))
+        db.commit()
+        background_tasks.add_task(run_job, job.id)
+    return is_new
+
+
+@router.post("/firma/{prospect_id}/bilgi-bul")
+def start_find_info(prospect_id: int, request: Request, background_tasks: BackgroundTasks,
+                    db: Session = Depends(get_db), admin=Depends(admin_required)):
+    # "Bilgileri bul": site araması (gerekirse) + tarama + adres çıkarma
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    prospect = _get_prospect_or_none(db, prospect_id)
+    if not prospect:
+        return RedirectResponse(BASE, status_code=302)
+    if not check_same_origin(request):
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=origin", status_code=303)
+    started = _start_find_job(db, prospect, admin, background_tasks)
+    flag = "bilgi" if started else "suruyor"
+    return RedirectResponse(f"{BASE}/firma/{prospect_id}?{flag}=1#bilgi-bul", status_code=303)
+
+
+@router.get("/is/{job_id}")
+def show_job_status(job_id: int, db: Session = Depends(get_db), admin=Depends(admin_required)):
+    # İş ilerlemesi (ekrandaki ilerleme çubuğu bunu sorgular)
+    if not admin or not admin.has_permission("musteri_bulma"):
+        return JSONResponse({"error": "yetki"}, status_code=403)
+    job = db.get(ProspectJob, job_id)
+    if not job:
+        return JSONResponse({"error": "yok"}, status_code=404)
+    return JSONResponse(describe_job(job))
+
+
+@router.post("/firma/{prospect_id}/site-sec")
+async def choose_site_candidate(prospect_id: int, request: Request, background_tasks: BackgroundTasks,
+                                db: Session = Depends(get_db), admin=Depends(admin_required)):
+    # Aramadan gelen adaylardan birini firmanın sitesi yap ve taramayı başlat
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    prospect = _get_prospect_or_none(db, prospect_id)
+    if not prospect:
+        return RedirectResponse(BASE, status_code=302)
+    if not check_same_origin(request):
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=origin", status_code=303)
+    if prospect.website:
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=site_var", status_code=303)
+    form = await request.form()
+    url = (form.get("url") or "").strip()
+    latest = get_latest_job(db, prospect.id, info_finder.JOB_KIND)
+    allowed = {candidate["url"] for candidate in ((latest.result or {}).get("candidates") or [])} if latest else set()
+    domain = extract_domain(url)
+    if url not in allowed or not domain:
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=site_gecersiz", status_code=303)
+    duplicate = find_duplicate(db, domain, prospect.name_normalized, prospect.country, exclude_id=prospect.id)
+    if duplicate and duplicate.domain == domain:
+        return RedirectResponse(f"{BASE}/firma/{duplicate.id}?mukerrer=1", status_code=303)
+    info_finder.set_prospect_website(db, prospect, url)
+    add_event(db, prospect.id, "bilgi_bul", f"Web sitesi adaylardan seçildi: {domain}", get_user_email(admin))
+    db.commit()
+    _start_find_job(db, prospect, admin, background_tasks)
+    return RedirectResponse(f"{BASE}/firma/{prospect_id}?site=1#bilgi-bul", status_code=303)
+
+
+# ── Mail adresleri (elle ekleme, birincil, kaldırma) ─────────────────────────
+
+@router.post("/firma/{prospect_id}/adres-ekle")
+async def add_contact_manually(prospect_id: int, request: Request, db: Session = Depends(get_db),
+                               admin=Depends(admin_required)):
+    # Elle adres ekle: sözdizimi + MX kontrolünden geçmeli
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    prospect = _get_prospect_or_none(db, prospect_id)
+    if not prospect:
+        return RedirectResponse(BASE, status_code=302)
+    if not check_same_origin(request):
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=origin", status_code=303)
+    form = await request.form()
+    back = f"{BASE}/firma/{prospect_id}"
+    email = normalize_email(form.get("email") or "")
+    if not email:
+        return RedirectResponse(f"{back}?hata=adres_gecersiz#adresler", status_code=303)
+    if not check_plausible(email):
+        return RedirectResponse(f"{back}?hata=adres_kullanissiz#adresler", status_code=303)
+    if any(contact.email == email for contact in prospect.contacts):
+        return RedirectResponse(f"{back}?hata=adres_var#adresler", status_code=303)
+    mx_ok = info_finder._dependencies["mx_checker"](email.split("@")[1])
+    if mx_ok is False:
+        return RedirectResponse(f"{back}?hata=mx_yok#adresler", status_code=303)
+    category = form.get("category") if form.get("category") in MANUAL_CATEGORIES else "genel"
+    source_url = (form.get("source_url") or "").strip()[:1000]
+    if source_url and not source_url.startswith(("http://", "https://")):
+        source_url = ""
+    contact = ProspectContact(
+        prospect_id=prospect.id, email=email, category=category, priority=CATEGORY_PRIORITY[category],
+        person_name=(form.get("person_name") or "").strip()[:200] or None,
+        person_title=(form.get("person_title") or "").strip()[:200] or None,
+        source_url=source_url or None, found_at=utcnow(), is_manual=True, mx_ok=mx_ok,
+    )
+    db.add(contact)
+    prospect.contacts.append(contact)
+    info_finder.select_primary_contact(prospect)
+    mx_note = "" if mx_ok else " (MX kontrol edilemedi)"
+    add_event(db, prospect.id, "adres", f"Adres elle eklendi: {email}{mx_note}", get_user_email(admin))
+    db.commit()
+    return RedirectResponse(f"{back}?adres=1#adresler", status_code=303)
+
+
+def _get_contact_or_none(db: Session, prospect_id: int, contact_id: int) -> Optional[ProspectContact]:
+    # Adres bu firmaya mı ait?
+    contact = db.get(ProspectContact, contact_id)
+    return contact if contact and contact.prospect_id == prospect_id else None
+
+
+@router.post("/firma/{prospect_id}/adres/{contact_id}/birincil")
+def set_primary_contact(prospect_id: int, contact_id: int, request: Request, db: Session = Depends(get_db),
+                        admin=Depends(admin_required)):
+    # Mailin gideceği birincil adresi seç
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    contact = _get_contact_or_none(db, prospect_id, contact_id)
+    if not contact or not check_same_origin(request):
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}#adresler", status_code=303)
+    for other in contact.prospect.contacts:
+        other.is_primary = other.id == contact.id
+    add_event(db, prospect_id, "adres", f"Birincil adres: {contact.email}", get_user_email(admin))
+    db.commit()
+    return RedirectResponse(f"{BASE}/firma/{prospect_id}?birincil=1#adresler", status_code=303)
+
+
+@router.post("/firma/{prospect_id}/adres/{contact_id}/kaldir")
+def remove_contact(prospect_id: int, contact_id: int, request: Request, db: Session = Depends(get_db),
+                   admin=Depends(admin_required)):
+    # Yanlış/ilgisiz adresi listeden kaldır ("bir daha yazma" listesine eklemez)
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    contact = _get_contact_or_none(db, prospect_id, contact_id)
+    if not contact or not check_same_origin(request):
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}#adresler", status_code=303)
+    prospect = contact.prospect
+    was_primary = contact.is_primary
+    email = contact.email
+    prospect.contacts.remove(contact)
+    db.delete(contact)
+    if was_primary:
+        info_finder.select_primary_contact(prospect)
+    add_event(db, prospect_id, "adres", f"Adres listeden kaldırıldı: {email}", get_user_email(admin))
+    db.commit()
+    return RedirectResponse(f"{BASE}/firma/{prospect_id}?kaldirildi=1#adresler", status_code=303)
 
 
 # ── Excel / CSV yükleme ───────────────────────────────────────────────────────

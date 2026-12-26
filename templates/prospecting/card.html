@@ -27,6 +27,17 @@
 </div>
 {% endif %}
 
+{% if prospect.supplier_form_url %}
+<div class="pb-supplier-form">
+    <div>
+        <strong>Tedarikçi formu / sayfası bulundu.</strong>
+        Bu firma tedarikçi başvurusunu kendi formundan alıyor olabilir; form otomatik doldurulmaz, elle başvurun.
+        {% if prospect.supplier_form_found_on and prospect.supplier_form_found_on != prospect.supplier_form_url %}<br><span class="pb-hint">Bulunduğu sayfa: {{ prospect.supplier_form_found_on }}</span>{% endif %}
+    </div>
+    <a class="pb-btn pb-btn-primary" href="{{ prospect.supplier_form_url }}" target="_blank" rel="noopener noreferrer">Formu aç ↗</a>
+</div>
+{% endif %}
+
 <div class="pb-card-grid">
     {# ── Sol: bilgiler, adresler, puan ve kanıtlar ── #}
     <div>
@@ -39,12 +50,6 @@
                 <dt>Not</dt><dd>{{ prospect.note or '—' }}</dd>
                 <dt>Eklenme</dt><dd>{{ prospect.created_at.strftime('%d.%m.%Y') }} · {{ prospect.created_by or '' }} ({{ prospect.source }})</dd>
             </dl>
-            {% if prospect.supplier_form_url %}
-            <div class="pb-alert pb-alert-ok" style="margin:12px 0 0">
-                <strong>Tedarikçi formu var:</strong>
-                <a class="pb-link" href="{{ prospect.supplier_form_url }}" target="_blank" rel="noopener noreferrer">{{ prospect.supplier_form_url }}</a>
-            </div>
-            {% endif %}
             <details class="pb-details" {% if edit_errors %}open{% endif %}>
                 <summary>Bilgileri düzenle</summary>
                 {% if edit_errors %}<div class="pb-alert pb-alert-error">{% for error in edit_errors %}{{ error }}<br>{% endfor %}</div>{% endif %}
@@ -56,24 +61,132 @@
             </details>
         </div>
 
-        <div class="pb-card">
+        <div class="pb-card" id="bilgi-bul">
+            <div class="pb-card-head">
+                <h2 class="pb-card-title">Bilgileri bul</h2>
+                {% if not active_job %}
+                <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/bilgi-bul" data-once>
+                    <button class="pb-btn pb-btn-primary" type="submit">{% if prospect.info_found_at %}Yeniden tara{% else %}Bilgileri bul{% endif %}</button>
+                </form>
+                {% endif %}
+            </div>
+            {% if active_job %}
+            <div class="pb-job" data-job-id="{{ active_job.id }}">
+                <div class="pb-progress"><div class="pb-progress-bar" style="width:{{ active_job.progress }}%"></div></div>
+                <div class="pb-hint pb-job-message">{{ active_job.message or 'Sırada' }}</div>
+            </div>
+            {% elif find_job %}
+            <p class="pb-hint" style="margin:0 0 4px">
+                Son çalışma: {{ (find_job.finished_at or find_job.created_at).strftime('%d.%m.%Y %H:%M') }} UTC —
+                {% if find_job.status == 'hata' %}<span class="pb-badge pb-badge-stop">Hata</span>{% elif find_job.status == 'yarida_kaldi' %}<span class="pb-badge pb-badge-warn">Yarıda kaldı</span>{% endif %}
+                {{ find_job.message }}
+            </p>
+            {% if find_job.result and find_job.result.errors %}
+            <details class="pb-details"><summary>Tarama notları ({{ find_job.result.errors | length }})</summary>
+                <ul class="pb-hint pb-plain-list">{% for error in find_job.result.errors %}<li>{{ error }}</li>{% endfor %}</ul>
+            </details>
+            {% endif %}
+            {% else %}
+            <p class="pb-hint" style="margin:0">{% if prospect.website %}Site taranır (en fazla 10 sayfa: ana sayfa, iletişim, künye/Impressum, tedarikçi, hakkımızda); mail adresleri ve tedarikçi formu çıkarılır.{% else %}Web sitesi bilinmiyor; önce aramayla bulunur, emin olunamazsa adaylar gösterilir.{% endif %}</p>
+            {% endif %}
+
+            {% if site_candidates and not active_job %}
+            <div class="pb-candidates">
+                <p class="pb-label" style="margin:12px 0 8px">Hangisi bu firmanın sitesi?</p>
+                {% for candidate in site_candidates %}
+                <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/site-sec" class="pb-candidate" data-once>
+                    <input type="hidden" name="url" value="{{ candidate.url }}">
+                    <div>
+                        <strong>{{ candidate.domain }}</strong>{% if candidate.strong %} <span class="pb-badge pb-badge-ok">adla uyumlu</span>{% endif %}
+                        {% if candidate.duplicate_of %}<span class="pb-badge pb-badge-warn">kayıtlı: <a class="pb-link" href="/esk/musteri-bulma/firma/{{ candidate.duplicate_of.id }}">{{ candidate.duplicate_of.name }}</a></span>{% endif %}
+                        <div class="pb-hint">{{ candidate.title }}</div>
+                        {% if candidate.snippet %}<div class="pb-hint" style="font-size:12px">{{ candidate.snippet }}</div>{% endif %}
+                        <a class="pb-link" style="font-size:12px" href="{{ candidate.url }}" target="_blank" rel="noopener noreferrer">siteyi aç ↗</a>
+                    </div>
+                    <button class="pb-btn" type="submit">Bu site</button>
+                </form>
+                {% endfor %}
+                <p class="pb-hint" style="margin:8px 0 0">Hiçbiri değilse siteyi "Bilgileri düzenle"den elle girin.</p>
+            </div>
+            {% endif %}
+
+            {% if pages %}
+            <details class="pb-details"><summary>Taranan sayfalar ({{ pages | length }})</summary>
+                <ul class="pb-plain-list" style="font-size:12px">
+                    {% for page in pages %}<li><span class="pb-badge">{{ page.page_kind }}</span> <a class="pb-link" href="{{ page.url }}" target="_blank" rel="noopener noreferrer">{{ page.url }}</a> · {{ page.fetched_at.strftime('%d.%m.%Y') }}</li>{% endfor %}
+                </ul>
+            </details>
+            {% endif %}
+        </div>
+
+        <div class="pb-card" id="adresler">
             <h2 class="pb-card-title">Mail adresleri</h2>
             {% if prospect.contacts %}
+            <div class="pb-table-wrap">
             <table class="pb-table">
-                <thead><tr><th>Adres</th><th>Tür</th><th>Kaynak</th></tr></thead>
+                <thead><tr><th>Adres</th><th>Tür</th><th>Kaynak</th><th></th></tr></thead>
                 <tbody>
                     {% for contact in prospect.contacts %}
-                    <tr>
-                        <td>{{ contact.email }}{% if contact.is_primary %} <span class="pb-badge pb-badge-ok">Birincil</span>{% endif %}</td>
-                        <td>{{ contact.category }}</td>
-                        <td style="font-size:12px">{% if contact.source_url %}<a class="pb-link" href="{{ contact.source_url }}" target="_blank" rel="noopener noreferrer">kaynak</a> · {% endif %}{{ contact.found_at.strftime('%d.%m.%Y') }}</td>
+                    <tr {% if contact.category == 'ilgisiz' %}class="pb-muted"{% endif %}>
+                        <td>
+                            {{ contact.email }}
+                            {% if contact.is_primary %}<span class="pb-badge pb-badge-ok">Birincil</span>{% endif %}
+                            {% if contact.mx_ok is none %}<span class="pb-badge pb-badge-warn" title="DNS sorgusu yanıt vermedi">MX ?</span>{% endif %}
+                            {% if contact.person_name or contact.person_title %}<div class="pb-hint" style="font-size:12px">{{ contact.person_name or '' }}{% if contact.person_title %} · {{ contact.person_title }}{% endif %}</div>{% endif %}
+                        </td>
+                        <td style="font-size:12px">{{ pb_contact_category_labels.get(contact.category, contact.category) }}</td>
+                        <td style="font-size:12px">
+                            {% if contact.source_url %}<a class="pb-link" href="{{ contact.source_url }}" target="_blank" rel="noopener noreferrer" title="{{ contact.source_url }}">kaynak</a> · {% endif %}
+                            {% if contact.is_manual %}elle · {% endif %}{{ contact.found_at.strftime('%d.%m.%Y') }}
+                        </td>
+                        <td class="pb-row-actions">
+                            {% if not contact.is_primary %}
+                            <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/adres/{{ contact.id }}/birincil"><button class="pb-btn pb-btn-small" type="submit">Birincil yap</button></form>
+                            {% endif %}
+                            <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/adres/{{ contact.id }}/kaldir" data-confirm="{{ contact.email }} listeden kaldırılsın mı?"><button class="pb-btn pb-btn-small" type="submit">Kaldır</button></form>
+                        </td>
                     </tr>
                     {% endfor %}
                 </tbody>
             </table>
+            </div>
+            {% elif prospect.info_found_at %}
+            <div class="pb-alert pb-alert-warn" style="margin:0 0 4px"><strong>Bulunamadı.</strong> Sitede mail adresi yok. Adres tahmin edilmez; biliyorsanız aşağıdan elle ekleyin{% if prospect.supplier_form_url %} veya tedarikçi formunu kullanın{% endif %}.</div>
             {% else %}
-            <p class="pb-hint" style="margin:0">Henüz adres yok. "Bilgileri bul" ve elle adres ekleme 3. adımda gelecek.</p>
+            <p class="pb-hint" style="margin:0">Henüz adres yok. "Bilgileri bul" çalıştırın veya elle ekleyin.</p>
             {% endif %}
+
+            <details class="pb-details">
+                <summary>Elle adres ekle</summary>
+                <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/adres-ekle">
+                    <div class="pb-form-grid">
+                        <div class="pb-form-group">
+                            <label class="pb-label" for="contact_email">Mail adresi *</label>
+                            <input class="pb-input" id="contact_email" name="email" type="email" required maxlength="254">
+                        </div>
+                        <div class="pb-form-group">
+                            <label class="pb-label" for="contact_category">Tür</label>
+                            <select class="pb-select" id="contact_category" name="category">
+                                {% for key in manual_categories %}<option value="{{ key }}" {% if key == 'genel' %}selected{% endif %}>{{ pb_contact_category_labels[key] }}</option>{% endfor %}
+                            </select>
+                        </div>
+                        <div class="pb-form-group">
+                            <label class="pb-label" for="contact_name">Kişi adı</label>
+                            <input class="pb-input" id="contact_name" name="person_name" maxlength="200">
+                        </div>
+                        <div class="pb-form-group">
+                            <label class="pb-label" for="contact_title">Unvan</label>
+                            <input class="pb-input" id="contact_title" name="person_title" maxlength="200">
+                        </div>
+                        <div class="pb-form-group full">
+                            <label class="pb-label" for="contact_source">Nereden öğrenildi (bağlantı, isteğe bağlı)</label>
+                            <input class="pb-input" id="contact_source" name="source_url" type="url" maxlength="1000" placeholder="https://…">
+                        </div>
+                    </div>
+                    <p class="pb-hint">Sözdizimi ve MX kaydı kontrol edilir. Yalnızca gerçekten bildiğiniz adresi girin.</p>
+                    <button class="pb-btn pb-btn-primary" type="submit">Ekle</button>
+                </form>
+            </details>
         </div>
 
         <div class="pb-card">
@@ -137,4 +250,5 @@
         {% endfor %}
     </ul>
 </div>
+<script src="/static/js/prospecting.js" defer></script>
 {% endblock %}

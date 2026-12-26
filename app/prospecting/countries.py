@@ -69,6 +69,13 @@ def get_country_name(code: Optional[str]) -> str:
     return _get_territories().get(code.upper(), code.upper())
 
 
+def get_country_name_en(code: Optional[str]) -> str:
+    # Kodun İngilizce adı (arama sorguları için); bilinmiyorsa boş
+    if not code:
+        return ""
+    return Locale("en").territories.get(code.upper(), "")
+
+
 def normalize_country(value: Optional[str]) -> Optional[str]:
     # Serbest yazılmış ülkeyi ISO-2 koda çevir; tanınmazsa None
     if not value:
