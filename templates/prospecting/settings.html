@@ -110,6 +110,18 @@
     </div>
     <div style="margin-top:16px"><button class="pb-btn pb-btn-primary" type="submit">Kaydet</button></div>
 </form>
+
+<form method="post" action="/esk/musteri-bulma/ayarlar/mail-test" class="pb-card" data-once>
+    <h2 class="pb-card-title">Bağlantı testi</h2>
+    <p class="pb-hint" style="margin-top:0">SMTP ve IMAP girişini dener, Gönderilmiş klasörünü bulur. Mail göndermez.</p>
+    {% if account_missing %}<div class="pb-alert pb-alert-warn">Eksik: {{ account_missing | join(', ') }}.</div>{% endif %}
+    {% if connection_results %}
+    <ul class="pb-plain-list">
+        {% for kind, text in connection_results %}<li><span class="pb-badge {% if kind == 'ok' %}pb-badge-ok{% else %}pb-badge-stop{% endif %}">{{ 'Tamam' if kind == 'ok' else 'Hata' }}</span> {{ text }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+    <button class="pb-btn" type="submit" {% if account_missing %}disabled{% endif %}>Bağlantıyı test et</button>
+</form>
 {% endif %}
 
 {# ── İmza ── #}
@@ -237,7 +249,18 @@
             <input class="pb-input" id="test_address" name="test_address" type="email" value="{{ settings.test_address or '' }}">
         </div>
     </div>
+    <p class="pb-hint">Bugün gönderilen: {{ sent_today }} / {{ settings.daily_limit }} (test gönderimleri dahil; Türkiye saatine göre).</p>
     <div style="margin-top:16px"><button class="pb-btn pb-btn-primary" type="submit">Kaydet</button></div>
+</form>
+
+<form method="post" action="/esk/musteri-bulma/ayarlar/bir-daha-yazma" class="pb-card" autocomplete="off">
+    <h2 class="pb-card-title">"Bir daha yazma" listesi</h2>
+    <p class="pb-hint" style="margin-top:0">Listede {{ dnc_count }} adres var. Adreslerin kendisi değil yalnızca hash'leri saklanır, bu yüzden liste görüntülenemez.
+        Listedeki adrese gönderim kapalıdır ve yeniden taramada adres kaydedilmez. Firmada kayıtlı bir kişi için kartta "Kişiyi sil" kullanın; bu form sistemde olmayan adresler içindir.</p>
+    <div class="pb-note-form">
+        <input class="pb-input" name="email" type="email" maxlength="254" placeholder="adres@firma.com" required>
+        <button class="pb-btn" type="submit">Listeye ekle</button>
+    </div>
 </form>
 {% endif %}
 {% endblock %}

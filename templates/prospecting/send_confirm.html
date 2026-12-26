@@ -1,0 +1,88 @@
+{% extends "admin_layout.html" %}
+{% block topbar_title %}Müşteri Bulma — Gönderim onayı{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/css/prospecting.css">
+
+<div class="pb-header">
+    <div>
+        <h1 class="pb-title">Gönderim onayı</h1>
+        <p class="pb-subtitle">{{ prospect.name }} · {{ prospect.country | country_name }} · taslak v{{ draft.version }} ({{ language_labels.get(draft.language, draft.language) }})</p>
+    </div>
+    <div class="pb-actions"><a href="/esk/musteri-bulma/firma/{{ prospect.id }}#taslak" class="pb-btn">← Firma kartına dön</a></div>
+</div>
+
+{% if error_message %}<div class="pb-alert pb-alert-error">{{ error_message }}</div>{% endif %}
+
+{% if check.is_test %}
+<div class="pb-alert pb-alert-warn"><strong>Test modu açık.</strong> Mail firmaya değil test adresine gider: <strong>{{ check.delivered_to or 'test adresi girilmemiş' }}</strong>. Konunun başına "[TEST]" eklenir.</div>
+{% endif %}
+
+{% if check.blockers %}
+<div class="pb-alert pb-alert-error">
+    <strong>Gönderilemez:</strong>
+    <ul class="pb-plain-list" style="word-break:normal">{% for item in check.blockers %}<li>{{ item }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{% if check.warnings or draft_warnings %}
+<div class="pb-alert pb-alert-warn">
+    <strong>Göndermeden önce kontrol edin:</strong>
+    <ul class="pb-plain-list" style="word-break:normal">
+        {% for item in check.warnings %}<li>{{ item }}</li>{% endfor %}
+        {% for item in draft_warnings %}<li>{{ item }}</li>{% endfor %}
+    </ul>
+</div>
+{% endif %}
+
+<div class="pb-card">
+    <h2 class="pb-card-title">Gidecek mail</h2>
+    <dl class="pb-dl pb-send-meta">
+        <dt>Gönderen</dt><dd>{{ settings.mail_from_name or '' }} &lt;{{ settings.mail_address or '—' }}&gt;</dd>
+        <dt>Alıcı</dt>
+        <dd>
+            {% if check.is_test %}
+            <strong>{{ check.delivered_to or '—' }}</strong> <span class="pb-badge pb-badge-warn">test adresi</span>
+            {% if check.contact %}<div class="pb-hint">Gerçek alıcı olacaktı: {{ check.contact.email }}</div>{% endif %}
+            {% elif check.contact %}
+            <strong>{{ check.contact.email }}</strong>
+            <span class="pb-hint">({{ pb_contact_category_labels.get(check.contact.category, check.contact.category) }}{% if check.contact.person_name %} · {{ check.contact.person_name }}{% endif %})</span>
+            {% else %}—{% endif %}
+        </dd>
+        <dt>Konu</dt><dd><strong>{{ check.final_subject }}</strong></dd>
+        <dt>Ekler</dt><dd>Ek yok</dd>
+        <dt>Biçim</dt><dd>Düz metin · izleme pikseli veya bağlantı takibi yok · {{ draft_words }} kelime (imza hariç)</dd>
+        <dt>Bugün</dt><dd>{{ check.sent_today }} / {{ check.daily_limit }} gönderim</dd>
+    </dl>
+    <div class="pb-mail-body pb-mail-final" {% if draft.language == 'ar' %}dir="rtl"{% endif %}>{{ check.final_body }}</div>
+    <p class="pb-hint">Mail tam olarak bu haliyle gider; gönderildikten sonra Gönderilmiş klasörüne de eklenir.</p>
+</div>
+
+{% if check.recent_send %}
+<div class="pb-alert pb-alert-warn">
+    <strong>Son {{ settings.cooldown_days }} günde bu firmaya mail gitti:</strong>
+    {{ check.recent_send.created_at.strftime('%d.%m.%Y %H:%M') }} UTC → {{ check.recent_send.to_email }}
+    ({{ send_status_labels.get(check.recent_send.status, check.recent_send.status) }}).
+    Göndermek için aşağıya gerekçe yazın.
+</div>
+{% endif %}
+
+{% if check.can_send %}
+<form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/gonder/{{ draft.id }}" class="pb-card" data-once>
+    <h2 class="pb-card-title">Onay</h2>
+    <input type="hidden" name="contact_id" value="{{ check.contact.id }}">
+    {% if check.needs_reason %}
+    <div class="pb-form-group">
+        <label class="pb-label" for="override_reason">30 gün kuralını aşma gerekçesi * (en az {{ min_reason }} karakter)</label>
+        <textarea class="pb-textarea" id="override_reason" name="override_reason" rows="2" minlength="{{ min_reason }}" maxlength="1000" required placeholder="ör. Firma telefonda fiyat listesini tekrar istedi">{{ override_reason }}</textarea>
+    </div>
+    {% endif %}
+    <label class="pb-checkbox" style="margin:12px 0">
+        <input type="checkbox" name="confirm" value="1" required>
+        Alıcıyı, konuyu ve metni okudum; bu maili {% if check.is_test %}test adresine{% else %}<strong>{{ check.contact.email }}</strong> adresine{% endif %} göndermeyi onaylıyorum.
+    </label>
+    <div><button class="pb-btn pb-btn-primary" type="submit">{% if check.is_test %}Test maili gönder{% else %}Gönder{% endif %}</button></div>
+    <p class="pb-hint" style="margin-top:10px">Tek mail gider; düğmeye iki kez basmak ikinci maili göndermez.</p>
+</form>
+{% endif %}
+<script src="/static/js/prospecting.js" defer></script>
+{% endblock %}

@@ -121,3 +121,8 @@
 @media (max-width: 1400px) {
     .pb-draft-grid { grid-template-columns: 1fr; }
 }
+
+/* Adım 6: gönderim */
+.pb-send-box { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--border, #e3e6ea); border-radius: 8px; background: #fafbfc; }
+.pb-send-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.pb-send-meta { grid-template-columns: 90px 1fr; margin-bottom: 12px; }

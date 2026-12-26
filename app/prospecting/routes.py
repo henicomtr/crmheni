@@ -8,6 +8,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Request, UploadFi
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from ..database import get_db
 from ..routes_admin import admin_required
@@ -15,10 +16,10 @@ from . import defaults
 from .countries import get_country_choices, get_country_name, normalize_country
 from .deps import check_access, check_same_origin, get_user_email
 from .models import (
-    COMPANY_TYPE_LABELS, COUNTRY_RULE_LABELS, STATUS_LABELS, CountryRule, EmailDraft, ImportBatch, Prospect,
-    ProspectContact, ProspectJob, ProspectStatus, utcnow,
+    COMPANY_TYPE_LABELS, COUNTRY_RULE_LABELS, STATUS_LABELS, ConsentRecord, CountryRule, EmailDraft, ImportBatch,
+    OutgoingEmail, Prospect, ProspectContact, ProspectJob, ProspectStatus, SendStatus, utcnow,
 )
-from .services import ai_client, crypto, draft_job, info_finder, score_job
+from .services import ai_client, crypto, donotcontact, draft_job, info_finder, score_job, sending
 from .services.drafting import (
     ASK_LABELS, LANGUAGE_LABELS, MAX_BODY_CHARS, MAX_INSTRUCTION_CHARS, MAX_SUBJECT_CHARS, OFFER_LABELS,
     ORIGIN_LABELS, compose_full_body, copy_draft_fields, count_words, get_card_facts, get_latest_draft,
@@ -62,6 +63,8 @@ _OK_MESSAGES = {
     "ulke_sil": "Ülke kuralı kaldırıldı; ülke artık varsayılan 'uyarı' kuralında.",
     "puan": "Puan ağırlıkları kaydedildi; puanlanmış firmalar yeniden hesaplandı.",
     "limit": "Limitler ve test modu kaydedildi.",
+    "dnc": "Adres \"bir daha yazma\" listesine eklendi (yalnızca hash'i saklandı).",
+    "dnc_var": "Adres zaten \"bir daha yazma\" listesinde.",
 }
 _ERROR_MESSAGES = {
     "origin": "İstek doğrulanamadı; sayfayı yenileyip tekrar deneyin.",
@@ -73,6 +76,8 @@ _ERROR_MESSAGES = {
     "sayi": "Sayısal alanlar geçerli aralıkta olmalı.",
     "test_adres": "Test modu açıkken test adresi zorunlu.",
 }
+
+CONSENT_KIND_LABELS = {"izin": "İzin alındı", "mevcut_iliski": "Mevcut iş ilişkisi"}
 
 _SETTINGS_TABS = [
     ("kart", "Bilgi kartı"),
@@ -221,6 +226,16 @@ _CARD_MESSAGES = {
     "duzenlendi": ("ok", "Elle düzenleme yeni sürüm olarak kaydedildi."),
     "degisiklik_yok": ("warn", "Taslakta değişiklik yok; yeni sürüm açılmadı."),
     "geri_alindi": ("ok", "Seçilen sürüm en son sürüm olarak yeniden açıldı."),
+    "gonderildi": ("ok", "Mail gönderildi. Gönderilmiş klasörüne kaydı arka planda ekleniyor."),
+    "test_gonderildi": ("ok", "Test maili test adresine gönderildi; firmaya mail gitmedi."),
+    "belirsiz": ("warn", "Gönderim sonucu belirsiz: mail gitmiş olabilir. Otomatik tekrar gönderilmez; "
+                         "Gönderilmiş klasörünü veya alıcıyı kontrol edip aşağıda işaretleyin."),
+    "zaten": ("warn", "Bu sürüm zaten gönderildi veya gönderiliyor; ikinci mail gönderilmedi."),
+    "imap_tekrar": ("ok", "Gönderilmiş klasörüne ekleme yeniden deneniyor (mail tekrar gönderilmez)."),
+    "isaretlendi": ("ok", "Gönderim sonucu kaydedildi."),
+    "izin": ("ok", "İzin / iş ilişkisi kaydı eklendi."),
+    "izin_silindi": ("ok", "İzin kaydı silindi."),
+    "kisi_silindi": ("ok", "Kişi silindi; adresin yalnızca hash'i \"bir daha yazma\" listesinde kaldı."),
 }
 
 _CARD_ERRORS = {
@@ -237,6 +252,10 @@ _CARD_ERRORS = {
     "konu_uzun": f"Konu tek satır ve en fazla {MAX_SUBJECT_CHARS} karakter olmalı.",
     "govde_uzun": f"Gövde en fazla {MAX_BODY_CHARS} karakter olabilir.",
     "taslak_yok": "Taslak bulunamadı.",
+    "smtp": "Mail gönderilemedi; sebebi aşağıda \"Gönderimler\" bölümünde. Mail gitmediği için onayla yeniden gönderebilirsiniz.",
+    "gonderim_yok": "Gönderim kaydı bulunamadı.",
+    "izin_gecersiz": "İzin kaydı için tür, geçerli bir tarih ve açıklama gerekli.",
+    "adres_engelli": "Bu adres \"bir daha yazma\" listesinde; eklenmedi.",
 }
 
 
@@ -283,8 +302,27 @@ def _build_card_context(db: Session, admin, prospect: Prospect, **extra) -> dict
         "ai_ready": ai_client.check_api_key(),
     }
     context.update(_build_draft_context(db, prospect))
+    context.update(_build_send_context(db, prospect, context["draft"]))
     context.update(extra)
     return context
+
+
+def _build_send_context(db: Session, prospect: Prospect, draft: Optional[EmailDraft]) -> dict:
+    # Gönderim bölümü: son sürümün kontrol özeti, gönderim kayıtları, izin kayıtları
+    settings = get_settings(db)
+    check = sending.check_send(db, prospect, draft, settings) if draft else None
+    return {
+        "send_check": check,
+        "draft_send": sending.get_draft_send(db, draft.id, bool(settings.test_mode)) if draft else None,
+        "draft_test_send": (sending.get_draft_send(db, draft.id, True)
+                            if draft and not settings.test_mode else None),
+        "sent_emails": sorted(prospect.emails, key=lambda row: row.created_at, reverse=True),
+        "send_status_labels": sending.SEND_STATUS_LABELS,
+        "imap_status_labels": sending.IMAP_STATUS_LABELS,
+        "consents": sorted(prospect.consents, key=lambda row: row.record_date, reverse=True),
+        "consent_kind_labels": CONSENT_KIND_LABELS,
+        "test_mode": bool(settings.test_mode),
+    }
 
 
 def _build_draft_context(db: Session, prospect: Prospect) -> dict:
@@ -660,6 +698,162 @@ def restore_draft(prospect_id: int, draft_id: int, request: Request, db: Session
     return RedirectResponse(f"{BASE}/firma/{prospect_id}?geri_alindi=1#taslak", status_code=303)
 
 
+# ── Gönder (onay ekranı, gönderim, IMAP tekrar, belirsiz sonuç) ───────────────
+
+def _render_send_confirm(request: Request, db: Session, admin, prospect: Prospect, draft: EmailDraft,
+                         error_message: Optional[str] = None, override_reason: str = ""):
+    # Son onay ekranı: alıcı, konu, gövde, ekler, engeller ve uyarılar
+    settings = get_settings(db)
+    check = sending.check_send(db, prospect, draft, settings)
+    return templates.TemplateResponse(request, "prospecting/send_confirm.html", {
+        "current_user": admin,
+        "prospect": prospect,
+        "draft": draft,
+        "check": check,
+        "settings": settings,
+        "error_message": error_message,
+        "override_reason": override_reason,
+        "min_reason": sending.MIN_OVERRIDE_REASON,
+        "draft_warnings": review_draft(draft.subject, draft.body, get_card_facts(settings),
+                                       get_usable_findings(prospect), settings.signature or "",
+                                       extra_allowed=prospect.name),
+        "draft_words": count_words(draft.body),
+        "language_labels": LANGUAGE_LABELS,
+        "send_status_labels": sending.SEND_STATUS_LABELS,
+    }, status_code=200 if not error_message else 409)
+
+
+@router.get("/firma/{prospect_id}/gonder/{draft_id}", response_class=HTMLResponse)
+def show_send_confirm(prospect_id: int, draft_id: int, request: Request, db: Session = Depends(get_db),
+                      admin=Depends(admin_required)):
+    # Gönder → önce bu onay ekranı açılır; mail yalnızca buradaki onayla gider
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    prospect = _get_prospect_or_none(db, prospect_id)
+    if not prospect:
+        return RedirectResponse(BASE, status_code=302)
+    draft = _get_draft_or_none(db, prospect_id, draft_id)
+    if not draft:
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=taslak_yok#taslak", status_code=303)
+    return _render_send_confirm(request, db, admin, prospect, draft)
+
+
+@router.post("/firma/{prospect_id}/gonder/{draft_id}")
+async def send_email(prospect_id: int, draft_id: int, request: Request, background_tasks: BackgroundTasks,
+                     db: Session = Depends(get_db), admin=Depends(admin_required)):
+    # Onaylanan taslağı gönder (kontroller sunucuda yeniden yapılır; çift gönderim kilitle engellenir)
+    prospect, redirect = _draft_guard(db, request, admin, prospect_id)
+    if redirect:
+        return redirect
+    draft = _get_draft_or_none(db, prospect_id, draft_id)
+    if not draft:
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=taslak_yok#taslak", status_code=303)
+    form = await request.form()
+    reason = (form.get("override_reason") or "").strip()[:1000]
+    if form.get("confirm") != "1":
+        return _render_send_confirm(request, db, admin, prospect, draft,
+                                    "Göndermek için onay kutusunu işaretleyin.", reason)
+    contact_id = _parse_int(form.get("contact_id"), 1, 2 ** 31)
+    # SMTP bağlantısı uzun sürebilir; olay döngüsünü kilitlememek için iş parçacığında çalışır
+    outcome = await run_in_threadpool(sending.send_draft, db, prospect, draft, get_settings(db),
+                                      get_user_email(admin), contact_id, reason)
+    if outcome.code == "engel":
+        return _render_send_confirm(request, db, admin, prospect, draft, outcome.message, reason)
+    if outcome.queue_imap and outcome.email:
+        background_tasks.add_task(sending.run_imap_append, outcome.email.id)
+    query = {"gonderildi": "gonderildi=1", "test": "test_gonderildi=1", "belirsiz": "belirsiz=1",
+             "zaten": "zaten=1", "hata": "hata=smtp"}[outcome.code]
+    return RedirectResponse(f"{BASE}/firma/{prospect_id}?{query}#gonderimler", status_code=303)
+
+
+def _get_email_or_none(db: Session, prospect_id: int, email_id: int) -> Optional[OutgoingEmail]:
+    # Gönderim kaydı bu firmaya mı ait?
+    row = db.get(OutgoingEmail, email_id)
+    return row if row and row.prospect_id == prospect_id else None
+
+
+@router.post("/firma/{prospect_id}/gonderim/{email_id}/imap-tekrar")
+def retry_imap_append(prospect_id: int, email_id: int, request: Request, background_tasks: BackgroundTasks,
+                      db: Session = Depends(get_db), admin=Depends(admin_required)):
+    # Yalnızca Gönderilmiş klasörüne eklemeyi tekrar dene (mail yeniden gönderilmez)
+    prospect, redirect = _draft_guard(db, request, admin, prospect_id)
+    if redirect:
+        return redirect
+    row = _get_email_or_none(db, prospect_id, email_id)
+    if not row or row.status != SendStatus.GONDERILDI or row.imap_status == "eklendi":
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=gonderim_yok#gonderimler", status_code=303)
+    row.imap_status, row.imap_error = "bekliyor", None
+    db.commit()
+    background_tasks.add_task(sending.run_imap_append, row.id)
+    return RedirectResponse(f"{BASE}/firma/{prospect_id}?imap_tekrar=1#gonderimler", status_code=303)
+
+
+@router.post("/firma/{prospect_id}/gonderim/{email_id}/sonuc")
+async def resolve_uncertain_send(prospect_id: int, email_id: int, request: Request,
+                                 background_tasks: BackgroundTasks, db: Session = Depends(get_db),
+                                 admin=Depends(admin_required)):
+    # Belirsiz gönderimi kullanıcının kontrolüne göre "gitti" / "gitmedi" olarak işaretle
+    prospect, redirect = _draft_guard(db, request, admin, prospect_id)
+    if redirect:
+        return redirect
+    row = _get_email_or_none(db, prospect_id, email_id)
+    form = await request.form()
+    result = form.get("result")
+    if not row or result not in ("gitti", "gitmedi"):
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=gonderim_yok#gonderimler", status_code=303)
+    if not sending.resolve_uncertain(db, row, result == "gitti", get_user_email(admin)):
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=gonderim_yok#gonderimler", status_code=303)
+    if result == "gitti":
+        background_tasks.add_task(sending.run_imap_append, row.id)
+    return RedirectResponse(f"{BASE}/firma/{prospect_id}?isaretlendi=1#gonderimler", status_code=303)
+
+
+# ── İzin / mevcut iş ilişkisi kayıtları ("önce izin" ülkeleri) ───────────────
+
+@router.post("/firma/{prospect_id}/izin")
+async def add_consent(prospect_id: int, request: Request, db: Session = Depends(get_db),
+                      admin=Depends(admin_required)):
+    # İzin veya mevcut iş ilişkisi kaydı ekle (tür, tarih, açıklama zorunlu)
+    prospect, redirect = _draft_guard(db, request, admin, prospect_id)
+    if redirect:
+        return redirect
+    form = await request.form()
+    kind = form.get("kind")
+    description = " ".join((form.get("description") or "").split())[:2000]
+    try:
+        record_date = date.fromisoformat((form.get("record_date") or "").strip())
+    except ValueError:
+        record_date = None
+    if kind not in CONSENT_KIND_LABELS or not description or not record_date or record_date > get_local_today():
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=izin_gecersiz#ulke-kurali", status_code=303)
+    db.add(ConsentRecord(prospect_id=prospect.id, kind=kind, record_date=record_date, description=description,
+                         created_by=get_user_email(admin), created_at=utcnow()))
+    add_event(db, prospect.id, "izin", f"{CONSENT_KIND_LABELS[kind]} kaydı eklendi ({record_date.strftime('%d.%m.%Y')}): "
+              f"{description}", get_user_email(admin))
+    db.commit()
+    return RedirectResponse(f"{BASE}/firma/{prospect_id}?izin=1#ulke-kurali", status_code=303)
+
+
+@router.post("/firma/{prospect_id}/izin/{consent_id}/sil")
+def delete_consent(prospect_id: int, consent_id: int, request: Request, db: Session = Depends(get_db),
+                   admin=Depends(admin_required)):
+    # Yanlış girilen izin kaydını sil
+    prospect, redirect = _draft_guard(db, request, admin, prospect_id)
+    if redirect:
+        return redirect
+    record = db.get(ConsentRecord, consent_id)
+    if not record or record.prospect_id != prospect.id:
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}#ulke-kurali", status_code=303)
+    label = CONSENT_KIND_LABELS.get(record.kind, record.kind)
+    prospect.consents.remove(record)
+    db.delete(record)
+    add_event(db, prospect.id, "izin", f"{label} kaydı silindi ({record.record_date.strftime('%d.%m.%Y')}).",
+              get_user_email(admin))
+    db.commit()
+    return RedirectResponse(f"{BASE}/firma/{prospect_id}?izin_silindi=1#ulke-kurali", status_code=303)
+
+
 # ── Mail adresleri (elle ekleme, birincil, kaldırma) ─────────────────────────
 
 @router.post("/firma/{prospect_id}/adres-ekle")
@@ -683,6 +877,8 @@ async def add_contact_manually(prospect_id: int, request: Request, db: Session =
         return RedirectResponse(f"{back}?hata=adres_kullanissiz#adresler", status_code=303)
     if any(contact.email == email for contact in prospect.contacts):
         return RedirectResponse(f"{back}?hata=adres_var#adresler", status_code=303)
+    if donotcontact.is_blocked(db, email):
+        return RedirectResponse(f"{back}?hata=adres_engelli#adresler", status_code=303)
     mx_ok = info_finder._dependencies["mx_checker"](email.split("@")[1])
     if mx_ok is False:
         return RedirectResponse(f"{back}?hata=mx_yok#adresler", status_code=303)
@@ -748,6 +944,24 @@ def remove_contact(prospect_id: int, contact_id: int, request: Request, db: Sess
     add_event(db, prospect_id, "adres", f"Adres listeden kaldırıldı: {email}", get_user_email(admin))
     db.commit()
     return RedirectResponse(f"{BASE}/firma/{prospect_id}?kaldirildi=1#adresler", status_code=303)
+
+
+@router.post("/firma/{prospect_id}/adres/{contact_id}/kisiyi-sil")
+def delete_person(prospect_id: int, contact_id: int, request: Request, db: Session = Depends(get_db),
+                  admin=Depends(admin_required)):
+    # Kişisel verileri sil; adresin yalnızca hash'i "bir daha yazma" listesinde kalır
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    contact = _get_contact_or_none(db, prospect_id, contact_id)
+    if not contact or not check_same_origin(request):
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}#adresler", status_code=303)
+    summary = donotcontact.delete_person(db, contact, get_user_email(admin))
+    # Zaman çizelgesine adres yazılmaz
+    add_event(db, prospect_id, "kisi_sil", "Kişi silindi: adres ve ad kayıtlardan temizlendi, adresin hash'i "
+              "\"bir daha yazma\" listesine eklendi.", get_user_email(admin), data={"temizlenen": summary})
+    db.commit()
+    return RedirectResponse(f"{BASE}/firma/{prospect_id}?kisi_silindi=1#adresler", status_code=303)
 
 
 # ── Excel / CSV yükleme ───────────────────────────────────────────────────────
@@ -860,8 +1074,12 @@ def show_settings(request: Request, db: Session = Depends(get_db), admin=Depends
     redirect = check_access(admin)
     if redirect:
         return redirect
+    return _render_settings(request, db, admin, request.query_params.get("sekme", "kart"))
+
+
+def _render_settings(request: Request, db: Session, admin, tab: str, connection_results=None):
+    # Ayarlar şablonunu verilen sekmeyle göster
     settings = get_settings(db)
-    tab = request.query_params.get("sekme", "kart")
     if tab not in dict(_SETTINGS_TABS):
         tab = "kart"
     rules = db.query(CountryRule).order_by(CountryRule.country).all()
@@ -882,7 +1100,42 @@ def show_settings(request: Request, db: Session = Depends(get_db), admin=Depends
         "weight_labels": defaults.SCORE_WEIGHT_LABELS,
         "rules": rules,
         "country_choices": get_country_choices(),
+        "connection_results": connection_results,
+        "account_missing": sending.check_account_settings(settings),
+        "dnc_count": donotcontact.count_entries(db),
+        "sent_today": sending.count_sent_today(db),
     })
+
+
+@router.post("/ayarlar/mail-test", response_class=HTMLResponse)
+def test_mail_connection(request: Request, db: Session = Depends(get_db), admin=Depends(admin_required)):
+    # SMTP ve IMAP girişini dene, Gönderilmiş klasörünü bul (mail göndermez)
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    if not check_same_origin(request):
+        return _redirect_settings("mail", error="origin")
+    settings = get_settings(db)
+    results = sending.check_connection(settings)
+    db.commit()   # bulunan Gönderilmiş klasörü önbelleğe yazılır
+    return _render_settings(request, db, admin, "mail", connection_results=results)
+
+
+@router.post("/ayarlar/bir-daha-yazma")
+async def add_do_not_contact(request: Request, db: Session = Depends(get_db), admin=Depends(admin_required)):
+    # Cevapla "yazmayın" diyen adresi listeye ekle; adres değil yalnızca hash'i saklanır
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    if not check_same_origin(request):
+        return _redirect_settings("limit", error="origin")
+    form = await request.form()
+    email = normalize_email(form.get("email") or "")
+    if not email:
+        return _redirect_settings("limit", error="eposta")
+    added = donotcontact.add_to_list(db, email, "elle eklendi", get_user_email(admin))
+    db.commit()
+    return _redirect_settings("limit", ok="dnc" if added else "dnc_var")
 
 
 @router.post("/ayarlar/bilgi-karti")

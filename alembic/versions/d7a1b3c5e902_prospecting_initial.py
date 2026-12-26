@@ -130,10 +130,11 @@ def upgrade():
         sa.Column("id", sa.Integer(), primary_key=True),
         sa.Column("prospect_id", sa.Integer(),
                   sa.ForeignKey("prospects.id", ondelete="CASCADE"), nullable=False),
-        # Tekil: aynı taslak sürümü iki kez gönderilemez (çift tıklama koruması)
         sa.Column("draft_id", sa.Integer(),
-                  sa.ForeignKey("prospect_email_drafts.id", ondelete="SET NULL"),
-                  nullable=True, unique=True),
+                  sa.ForeignKey("prospect_email_drafts.id", ondelete="SET NULL"), nullable=True),
+        # Tekil kilit ("draft:<id>"): aynı taslak sürümü iki kez gönderilemez (çift tıklama koruması)
+        sa.Column("lock_key", sa.String(64), nullable=True, unique=True),
+        sa.Column("from_address", sa.String(320), nullable=True),
         sa.Column("to_email", sa.String(320), nullable=False),
         sa.Column("delivered_to", sa.String(320), nullable=False),
         sa.Column("subject", sa.String(500), nullable=False),
@@ -144,6 +145,7 @@ def upgrade():
         sa.Column("imap_status", sa.String(20), nullable=True),
         sa.Column("imap_error", sa.Text(), nullable=True),
         sa.Column("imap_folder", sa.String(255), nullable=True),
+        sa.Column("imap_attempts", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("is_test", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("override_reason", sa.Text(), nullable=True),
         sa.Column("sent_by", sa.String(255), nullable=True),
@@ -151,6 +153,7 @@ def upgrade():
         sa.Column("sent_at", sa.DateTime(), nullable=True),
     )
     op.create_index("ix_prospect_outgoing_emails_prospect_id", "prospect_outgoing_emails", ["prospect_id"])
+    op.create_index("ix_prospect_outgoing_emails_draft_id", "prospect_outgoing_emails", ["draft_id"])
     op.create_index("ix_prospect_outgoing_emails_status", "prospect_outgoing_emails", ["status"])
     op.create_index("ix_prospect_outgoing_emails_created_at", "prospect_outgoing_emails", ["created_at"])
 

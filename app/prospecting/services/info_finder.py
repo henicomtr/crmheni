@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..models import JobStatus, Prospect, ProspectContact, ProspectJob, ProspectPage, ProspectStatus, utcnow
 from .crawler import CrawlResult, crawl_site
+from .donotcontact import hash_email, load_hashes, scrub_blocked_emails
 from .dedupe import extract_domain, find_duplicate, normalize_website
 from .emails import MxCache, check_mx
 from .jobs import finish_job, register_job_handler
@@ -31,20 +32,27 @@ def set_dependencies(**overrides):
     _dependencies.update(overrides)
 
 
-def _save_pages(db: Session, prospect: Prospect, crawl: CrawlResult):
-    # Önceki tarama metinlerini yenileriyle değiştir (alıntı doğrulaması son taramaya göre yapılır)
+def _save_pages(db: Session, prospect: Prospect, crawl: CrawlResult, blocked: set):
+    # Önceki tarama metinlerini yenileriyle değiştir (alıntı doğrulaması son taramaya göre yapılır).
+    # "Bir daha yazma" listesindeki adresler metne yazılmaz.
     db.query(ProspectPage).filter(ProspectPage.prospect_id == prospect.id).delete(synchronize_session=False)
     for page in crawl.pages:
         db.add(ProspectPage(prospect_id=prospect.id, url=page.url[:1000], page_kind=page.kind,
-                            title=page.title, text=page.text, status_code=page.status_code))
+                            title=page.title, text=scrub_blocked_emails(page.text, blocked),
+                            status_code=page.status_code))
 
 
-def _save_contacts(db: Session, prospect: Prospect, crawl: CrawlResult, mx: MxCache) -> dict:
-    # Bulunan adresleri MX kontrolünden geçirip kaydet; özet döndür
+def _save_contacts(db: Session, prospect: Prospect, crawl: CrawlResult, mx: MxCache, blocked: set) -> dict:
+    # Bulunan adresleri MX kontrolünden geçirip kaydet; özet döndür.
+    # "Bir daha yazma" listesindeki adres kaydedilmez (özete de yazılmaz, yalnızca sayılır).
     existing = {contact.email: contact for contact in prospect.contacts}
     added, updated, rejected = [], [], []
+    skipped_blocked = 0
     now = utcnow()
     for item in crawl.emails:
+        if hash_email(item.email) in blocked:
+            skipped_blocked += 1
+            continue
         mx_ok = mx.check(item.email)
         if mx_ok is False:
             rejected.append(item.email)
@@ -65,7 +73,7 @@ def _save_contacts(db: Session, prospect: Prospect, crawl: CrawlResult, mx: MxCa
         prospect.contacts.append(contact)
         added.append(item.email)
     select_primary_contact(prospect)
-    return {"added": added, "updated": updated, "rejected_mx": rejected}
+    return {"added": added, "updated": updated, "rejected_mx": rejected, "skipped_blocked": skipped_blocked}
 
 
 def select_primary_contact(prospect: Prospect):
@@ -139,9 +147,10 @@ def run_find_info(db: Session, job: ProspectJob, progress: Callable):
 
     progress(92, "Adresler doğrulanıyor (MX)")
     summary = {"pages": len(crawl.pages), "errors": crawl.errors[:20], "blocked_by_robots": crawl.blocked_by_robots}
+    blocked = load_hashes(db)
     if crawl.pages:
-        _save_pages(db, prospect, crawl)
-    contact_summary = _save_contacts(db, prospect, crawl, MxCache(_dependencies["mx_checker"]))
+        _save_pages(db, prospect, crawl, blocked)
+    contact_summary = _save_contacts(db, prospect, crawl, MxCache(_dependencies["mx_checker"]), blocked)
     summary.update(contact_summary)
 
     if crawl.supplier_form_url:
@@ -165,6 +174,8 @@ def run_find_info(db: Session, job: ProspectJob, progress: Callable):
         parts.append("mail adresi bulunamadı")
     if contact_summary["rejected_mx"]:
         parts.append(f"{len(contact_summary['rejected_mx'])} adres MX kaydı olmadığı için alınmadı")
+    if contact_summary["skipped_blocked"]:
+        parts.append(f"{contact_summary['skipped_blocked']} adres \"bir daha yazma\" listesinde olduğu için alınmadı")
     if crawl.supplier_form_url:
         parts.append("tedarikçi formu bulundu")
     message = "Bilgiler bulundu: " + ", ".join(parts) + "."

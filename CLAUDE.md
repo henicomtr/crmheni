@@ -142,6 +142,17 @@ Varsayılan admin bilgileri, kullanıcı yoksa `main.py` içinde seed edilir.
   `compose_full_body()` ekler (gönderim de bunu kullanmalı). `review_draft()` kartta/tespitte olmayan rakam ve link,
   yasak terim, fiyat ve imza tekrarını uyarı olarak gösterir. Her üretim/düzenleme/geri dönüş yeni `EmailDraft`
   sürümüdür; gönderilecek olan en son sürümdür.
+- Gönderim (`services/sending.py`): yalnızca onay ekranından (`GET/POST /firma/{id}/gonder/{draft_id}`, onay kutusu
+  zorunlu); toplu/otomatik gönderim yok. Kontroller (`check_send`) POST'ta yeniden yapılır: "bir daha yazma" hash'i,
+  ülke kuralı `once_izin` → `ConsentRecord` şart, son `cooldown_days` gün (test hariç) → yazılı gerekçe, günlük limit
+  (Türkiye günü, test dahil), imza ve hesap eksiksiz, yalnızca en son sürüm. Çift gönderim koruması
+  `OutgoingEmail.lock_key` tekil kilidi (`draft:<id>`, testte `draft:<id>:test`); kilit yalnızca kesin hatada (`hata`)
+  boşalır. Veri aşamasında kopan/zaman aşan SMTP → `belirsiz`, kilit kalır, otomatik tekrar YOK (kullanıcı
+  "gitti/gitmedi" işaretler); açılışta `gonderiliyor` kalanlar `belirsiz` olur. IMAP APPEND arka planda, \Sent
+  işaretli klasöre (bulunamazsa klasör oluşturulmaz); önce Message-ID aranır. IMAP hatası maili gönderilmemiş yapmaz.
+  Testlerde `sending.set_dependencies(smtp_ssl_factory=..., imap_factory=...)` ile sunucular sahtelenir.
+- "Kişiyi sil" (`services/donotcontact.py`): adres/ad modülün tüm tablolarından `[silindi]` ile temizlenir, adresin
+  yalnızca SHA-256 hash'i `prospect_do_not_contact`'ta kalır; yeniden taramada listedeki adres kaydedilmez.
 - Testler: `pip install -r requirements-dev.txt` sonra `pytest` (dış servisler mock'lanır, gerçek DB kullanılmaz).
 
 ---

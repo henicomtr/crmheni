@@ -2,26 +2,33 @@
 (function () {
     'use strict';
 
-    // data-once: form bir kez gönderilir (çift tıklama aynı isteği iki kez yollamasın)
-    document.querySelectorAll('form[data-once]').forEach(function (form) {
-        form.addEventListener('submit', function (event) {
-            if (form.dataset.sent) {
-                event.preventDefault();
-                return;
-            }
-            form.dataset.sent = '1';
-            form.querySelectorAll('button[type="submit"]').forEach(function (button) {
-                button.disabled = true;
-            });
-        });
-    });
-
-    // data-confirm: onay sorusu
+    // data-confirm: onay sorusu (data-once'tan önce kaydedilir; iptal edilen form kilitlenmesin)
     document.querySelectorAll('form[data-confirm]').forEach(function (form) {
         form.addEventListener('submit', function (event) {
             if (!window.confirm(form.dataset.confirm)) {
                 event.preventDefault();
             }
+        });
+    });
+
+    // data-once: form bir kez gönderilir (çift tıklama aynı isteği iki kez yollamasın).
+    // Asıl koruma sunucudadır; bu yalnızca gereksiz ikinci isteği önler.
+    document.querySelectorAll('form[data-once]').forEach(function (form) {
+        form.addEventListener('submit', function (event) {
+            if (event.defaultPrevented) {
+                return;
+            }
+            if (form.dataset.sent) {
+                event.preventDefault();
+                return;
+            }
+            form.dataset.sent = '1';
+            // Düğmeler bir sonraki adımda kapatılır: tıklanan düğmenin name/value'su forma girsin
+            window.setTimeout(function () {
+                form.querySelectorAll('button[type="submit"]').forEach(function (button) {
+                    button.disabled = true;
+                });
+            }, 0);
         });
     });
 

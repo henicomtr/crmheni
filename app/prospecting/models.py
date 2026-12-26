@@ -214,12 +214,19 @@ class EmailDraft(ProspectBase):
 
 
 class OutgoingEmail(ProspectBase):
-    """Gönderim kaydı. draft_id tekil: aynı taslak sürümü en fazla bir kez gönderilir."""
+    """Gönderim kaydı.
+
+    lock_key tekil kilittir ("draft:<id>", test gönderiminde "draft:<id>:test"): aynı
+    taslak sürümü için aynı modda ikinci bir satır açılamaz, yani çift tıklama veya tekrar deneme ikinci maili göndermez. Kilit yalnızca
+    mailin kesinlikle gitmediği durumda (status=hata) boşaltılır; 'belirsiz' kilidi tutar.
+    """
     __tablename__ = "prospect_outgoing_emails"
 
     id = Column(Integer, primary_key=True)
     prospect_id = Column(Integer, ForeignKey("prospects.id", ondelete="CASCADE"), nullable=False, index=True)
-    draft_id = Column(Integer, ForeignKey("prospect_email_drafts.id", ondelete="SET NULL"), nullable=True, unique=True)
+    draft_id = Column(Integer, ForeignKey("prospect_email_drafts.id", ondelete="SET NULL"), nullable=True, index=True)
+    lock_key = Column(String(64), nullable=True, unique=True)
+    from_address = Column(String(320), nullable=True)
     to_email = Column(String(320), nullable=False)               # firmanın adresi
     delivered_to = Column(String(320), nullable=False)           # test modunda test adresi
     subject = Column(String(500), nullable=False)
@@ -227,9 +234,10 @@ class OutgoingEmail(ProspectBase):
     message_id = Column(String(255), nullable=False, unique=True)
     status = Column(String(20), nullable=False, default=SendStatus.GONDERILIYOR, index=True)
     error = Column(Text, nullable=True)
-    imap_status = Column(String(20), nullable=True)              # bekliyor | eklendi | hata
+    imap_status = Column(String(20), nullable=True)              # bekliyor | eklendi | hata (test/belirsizde boş)
     imap_error = Column(Text, nullable=True)
     imap_folder = Column(String(255), nullable=True)
+    imap_attempts = Column(Integer, nullable=False, default=0)
     is_test = Column(Boolean, nullable=False, default=False)
     override_reason = Column(Text, nullable=True)                # 30 gün kuralı aşıldıysa gerekçe
     sent_by = Column(String(255), nullable=True)

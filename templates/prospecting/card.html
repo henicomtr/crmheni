@@ -143,7 +143,8 @@
                             {% if not contact.is_primary %}
                             <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/adres/{{ contact.id }}/birincil"><button class="pb-btn pb-btn-small" type="submit">Birincil yap</button></form>
                             {% endif %}
-                            <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/adres/{{ contact.id }}/kaldir" data-confirm="{{ contact.email }} listeden kaldırılsın mı?"><button class="pb-btn pb-btn-small" type="submit">Kaldır</button></form>
+                            <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/adres/{{ contact.id }}/kaldir" data-confirm="{{ contact.email }} listeden kaldırılsın mı? (Yeniden taramada tekrar bulunabilir.)"><button class="pb-btn pb-btn-small" type="submit" title="Yanlış veya ilgisiz adresi listeden çıkarır">Kaldır</button></form>
+                            <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/adres/{{ contact.id }}/kisiyi-sil" data-confirm="{{ contact.email }} ve bu kişiye ait ad, taslak ve gönderim bilgileri silinsin mi? Adresin yalnızca hash'i 'bir daha yazma' listesinde kalır; bu işlem geri alınamaz."><button class="pb-btn pb-btn-small pb-btn-danger" type="submit" title="Kişisel verileri siler; bu adrese bir daha yazılmaz">Kişiyi sil</button></form>
                         </td>
                     </tr>
                     {% endfor %}
@@ -273,15 +274,55 @@
 
     {# ── Sağ: ülke kuralı, taslak/gönderim, durum ── #}
     <div>
-        <div class="pb-card">
+        <div class="pb-card" id="ulke-kurali">
             <h2 class="pb-card-title">Ülke kuralı</h2>
             {% if country_rule == 'once_izin' %}
-            <div class="pb-alert pb-alert-error" style="margin:0"><strong>Önce izin.</strong> Bu ülkede izin veya mevcut iş ilişkisi kaydı olmadan mail gönderilemez. Telefon, tedarikçi formu veya fuar teması tercih edin.</div>
+                {% if consents %}
+                <div class="pb-alert pb-alert-ok" style="margin:0"><strong>Önce izin — kayıt var.</strong> Aşağıdaki izin / iş ilişkisi kaydıyla gönderim açık.</div>
+                {% else %}
+                <div class="pb-alert pb-alert-error" style="margin:0"><strong>Önce izin.</strong> Bu ülkede izin veya mevcut iş ilişkisi kaydı olmadan mail gönderilemez. Telefon, tedarikçi formu veya fuar teması tercih edin; izin alınırsa aşağıya kaydedin.</div>
+                {% endif %}
             {% elif country_rule == 'serbest' %}
             <div class="pb-alert pb-alert-ok" style="margin:0"><strong>Serbest.</strong></div>
             {% else %}
             <div class="pb-alert pb-alert-warn" style="margin:0"><strong>Uyarı.</strong> Bu ülke için doğrulanmış kural yok; göndermeden önce alıcının iş adresi olduğundan emin olun.</div>
             {% endif %}
+
+            {% if consents %}
+            <ul class="pb-evidence" style="margin-top:10px">
+                {% for record in consents %}
+                <li>
+                    <div class="pb-version-head">
+                        <div><strong>{{ consent_kind_labels.get(record.kind, record.kind) }}</strong> · {{ record.record_date.strftime('%d.%m.%Y') }}{% if record.created_by %} · <span class="pb-hint">{{ record.created_by }}</span>{% endif %}
+                            <div>{{ record.description }}</div></div>
+                        <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/izin/{{ record.id }}/sil" data-confirm="Bu izin kaydı silinsin mi?"><button class="pb-btn pb-btn-small" type="submit">Sil</button></form>
+                    </div>
+                </li>
+                {% endfor %}
+            </ul>
+            {% endif %}
+            <details class="pb-details" {% if country_rule == 'once_izin' and not consents %}open{% endif %}>
+                <summary>İzin / mevcut iş ilişkisi kaydı ekle</summary>
+                <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/izin">
+                    <div class="pb-form-grid">
+                        <div class="pb-form-group">
+                            <label class="pb-label" for="consent_kind">Tür</label>
+                            <select class="pb-select" id="consent_kind" name="kind">
+                                {% for key, label in consent_kind_labels.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+                            </select>
+                        </div>
+                        <div class="pb-form-group">
+                            <label class="pb-label" for="consent_date">Tarih</label>
+                            <input class="pb-input" id="consent_date" name="record_date" type="date" max="{{ today.isoformat() }}" value="{{ today.isoformat() }}" required>
+                        </div>
+                        <div class="pb-form-group full">
+                            <label class="pb-label" for="consent_description">Açıklama *</label>
+                            <textarea class="pb-textarea" id="consent_description" name="description" rows="2" maxlength="2000" required placeholder="ör. Ambiente 2027 fuarında satın alma müdürü kartvizit verdi ve fiyat listesi istedi"></textarea>
+                        </div>
+                    </div>
+                    <button class="pb-btn" type="submit">Kaydet</button>
+                </form>
+            </details>
         </div>
 
         <div class="pb-card" id="taslak">
@@ -393,8 +434,36 @@
                 <summary>Gönderilecek hali (imza ve çıkış cümlesi dahil)</summary>
                 <div class="pb-mail-subject">{{ draft.subject }}</div>
                 <div class="pb-mail-body pb-mail-final" {% if draft.language == 'ar' %}dir="rtl"{% endif %}>{{ draft_full_body }}</div>
-                <p class="pb-hint">Alıcı, ekler ve son onay "Gönder" adımında gösterilir. Gönder 6. adımda eklenecek.</p>
             </details>
+
+            <div class="pb-send-box">
+                {% if draft_send %}
+                <p style="margin:0"><span class="pb-badge {% if draft_send.status == 'gonderildi' %}pb-badge-ok{% elif draft_send.status == 'belirsiz' %}pb-badge-warn{% endif %}">{{ send_status_labels.get(draft_send.status, draft_send.status) }}</span>
+                    Bu sürüm {% if draft_send.is_test %}test adresine {% endif %}{{ draft_send.created_at.strftime('%d.%m.%Y %H:%M') }} UTC'de gönderim kaydı aldı; aynı sürüm {% if draft_send.is_test %}test adresine {% endif %}ikinci kez gönderilmez.
+                    {% if draft_send.is_test %}Firmaya göndermek için Ayarlar'dan test modunu kapatın; aynı sürüm o zaman gerçek alıcıya gönderilebilir.{% endif %}</p>
+                {% elif send_check %}
+                    {% if send_check.blockers %}
+                    <div class="pb-alert pb-alert-error" style="margin:0 0 10px"><strong>Gönderim kapalı:</strong>
+                        <ul class="pb-plain-list" style="word-break:normal">{% for item in send_check.blockers %}<li>{{ item }}</li>{% endfor %}</ul>
+                    </div>
+                    {% endif %}
+                    <div class="pb-send-row">
+                        <div class="pb-hint">
+                            {% if send_check.is_test %}<span class="pb-badge pb-badge-warn">Test modu</span> Gidecek adres: {{ send_check.delivered_to or '—' }}
+                            {% elif send_check.contact %}Alıcı: <strong>{{ send_check.contact.email }}</strong>{% endif %}
+                            · Bugün {{ send_check.sent_today }}/{{ send_check.daily_limit }}
+                            {% if send_check.needs_reason %}· <span class="pb-badge pb-badge-warn">30 gün kuralı: gerekçe gerekir</span>{% endif %}
+                        </div>
+                        {% if send_check.can_send %}
+                        <a class="pb-btn pb-btn-primary" href="/esk/musteri-bulma/firma/{{ prospect.id }}/gonder/{{ draft.id }}">{% if send_check.is_test %}Test gönderimi…{% else %}Gönder…{% endif %}</a>
+                        {% else %}
+                        <button class="pb-btn" type="button" disabled>Gönder…</button>
+                        {% endif %}
+                    </div>
+                    <p class="pb-hint" style="margin:6px 0 0">"Gönder…" önce son onay ekranını açar; mail ancak orada onaylanınca gider.</p>
+                    {% if draft_test_send %}<p class="pb-hint" style="margin:6px 0 0">Bu sürüm daha önce test adresine gönderildi ({{ draft_test_send.created_at.strftime('%d.%m.%Y %H:%M') }} UTC).</p>{% endif %}
+                {% endif %}
+            </div>
 
             <details class="pb-details" {% if request and request.query_params.get('hata') in ('taslak_bos', 'konu_uzun', 'govde_uzun') %}open{% endif %}>
                 <summary>Elle düzenle</summary>
@@ -459,6 +528,51 @@
             {% endif %}
             {% endif %}
         </div>
+
+        {% if sent_emails %}
+        <div class="pb-card" id="gonderimler">
+            <h2 class="pb-card-title">Gönderimler</h2>
+            <ul class="pb-evidence">
+                {% for row in sent_emails %}
+                <li>
+                    <div class="pb-version-head">
+                        <div>
+                            <span class="pb-badge {% if row.status == 'gonderildi' %}pb-badge-ok{% elif row.status == 'belirsiz' %}pb-badge-warn{% elif row.status == 'hata' %}pb-badge-stop{% endif %}">{{ send_status_labels.get(row.status, row.status) }}</span>
+                            {% if row.is_test %}<span class="pb-badge pb-badge-warn">test</span>{% endif %}
+                            {{ row.created_at.strftime('%d.%m.%Y %H:%M') }} UTC → <strong>{{ row.delivered_to }}</strong>{% if row.is_test and row.to_email != row.delivered_to %} <span class="pb-hint">(gerçek alıcı: {{ row.to_email }})</span>{% endif %}
+                            <div class="pb-hint">{{ row.subject }}{% if row.sent_by %} · {{ row.sent_by }}{% endif %}</div>
+                            {% if row.override_reason %}<div class="pb-hint">30 gün kuralı gerekçesi: “{{ row.override_reason }}”</div>{% endif %}
+                            {% if row.error %}<div class="pb-hint">{{ row.error }}</div>{% endif %}
+                            {% if row.status == 'gonderildi' and row.imap_status %}
+                            <div class="pb-hint">
+                                <span class="pb-badge {% if row.imap_status == 'eklendi' %}pb-badge-ok{% elif row.imap_status == 'hata' %}pb-badge-stop{% endif %}">{{ imap_status_labels.get(row.imap_status, row.imap_status) }}</span>
+                                {% if row.imap_folder %}{{ row.imap_folder }}{% endif %}
+                                {% if row.imap_error %}— {{ row.imap_error }}{% endif %}
+                            </div>
+                            {% endif %}
+                            <div class="pb-hint" style="font-size:11px">Message-ID: {{ row.message_id }}</div>
+                        </div>
+                    </div>
+                    {% if row.status == 'gonderildi' and row.imap_status in ('hata', 'bekliyor') %}
+                    <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/gonderim/{{ row.id }}/imap-tekrar" data-once style="margin-top:6px">
+                        <button class="pb-btn pb-btn-small" type="submit">Gönderilmiş klasörüne eklemeyi tekrar dene</button>
+                        <span class="pb-hint">Mail yeniden gönderilmez.</span>
+                    </form>
+                    {% endif %}
+                    {% if row.status == 'belirsiz' %}
+                    <div class="pb-alert pb-alert-warn" style="margin:8px 0 0">
+                        Sonuç belirsiz: mail gitmiş olabilir. Otomatik tekrar gönderilmez. Webmail / Outlook'ta gönderilmiş klasörüne veya alıcıya bakıp işaretleyin.
+                        <div class="pb-quick-notes" style="margin-top:8px">
+                            <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/gonderim/{{ row.id }}/sonuc" data-once data-confirm="Mail gitti olarak işaretlensin mi?"><input type="hidden" name="result" value="gitti"><button class="pb-btn pb-btn-small" type="submit">Gitti</button></form>
+                            <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/gonderim/{{ row.id }}/sonuc" data-once data-confirm="Mail gitmedi olarak işaretlensin mi? Sonra aynı sürümü onayla yeniden gönderebilirsiniz."><input type="hidden" name="result" value="gitmedi"><button class="pb-btn pb-btn-small" type="submit">Gitmedi</button></form>
+                        </div>
+                    </div>
+                    {% endif %}
+                </li>
+                {% endfor %}
+            </ul>
+        </div>
+        {% endif %}
 
         <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/durum" class="pb-card">
             <h2 class="pb-card-title">Durum ve hatırlatma</h2>
