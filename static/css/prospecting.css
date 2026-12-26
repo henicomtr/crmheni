@@ -108,3 +108,16 @@
 .pb-evidence li:last-child { border-bottom: 0; }
 .pb-evidence blockquote { margin: 6px 0 4px; padding: 6px 10px; border-left: 3px solid var(--border-dark); background: var(--surface-2); font-style: italic; color: var(--text-secondary); }
 .pb-evidence-dropped li { opacity: .75; }
+
+/* ── Mail taslağı (Adım 5) ── */
+.pb-draft-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.pb-draft-grid > div:only-child { grid-column: 1 / -1; }
+.pb-mail-subject { font-size: 13px; font-weight: 700; padding: 8px 10px; background: var(--surface-2); border: 1px solid var(--border); border-bottom: 0; border-radius: var(--radius-sm) var(--radius-sm) 0 0; word-break: break-word; }
+.pb-mail-body { font-size: 13px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; padding: 10px; border: 1px solid var(--border); border-radius: 0 0 var(--radius-sm) var(--radius-sm); background: var(--surface); }
+.pb-mail-translation { color: var(--text-secondary); background: var(--surface-2); }
+.pb-mail-final { font-family: var(--font); }
+.pb-quick-notes { display: flex; gap: 6px; flex-wrap: wrap; }
+.pb-version-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+@media (max-width: 1400px) {
+    .pb-draft-grid { grid-template-columns: 1fr; }
+}

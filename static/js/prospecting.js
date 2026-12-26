@@ -25,6 +25,18 @@
         });
     });
 
+    // data-word-count: textarea'nın kelime sayısını yanında göster (hedef 90–140)
+    document.querySelectorAll('textarea[data-word-count]').forEach(function (area) {
+        var target = document.getElementById(area.dataset.wordCount);
+        if (!target) { return; }
+        function update() {
+            var words = (area.value.match(/[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*/gu) || []).length;
+            target.textContent = words + ' kelime' + (words < 90 || words > 140 ? ' (hedef 90–140)' : '');
+        }
+        area.addEventListener('input', update);
+        update();
+    });
+
     // Arka plan işi ilerlemesi: bitince sayfayı yenile
     document.querySelectorAll('.pb-job[data-job-id]').forEach(function (box) {
         var bar = box.querySelector('.pb-progress-bar');

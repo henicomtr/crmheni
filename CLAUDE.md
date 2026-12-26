@@ -136,6 +136,12 @@ Varsayılan admin bilgileri, kullanıcı yoksa `main.py` içinde seed edilir.
   içinde veri olarak gider; modele araç verilmez. Puanlama (`services/scoring.py`): her tespitin alıntısı kodla taranan
   metinde aranır, bulunamazsa atılır; toplam puanı ağırlıklarla kod hesaplar, rakip üretici 0 puan + `is_competitor`.
   Testlerde `ai_client.set_caller(...)` ile model sahtelenir.
+- Taslak (`services/drafting.py`, iş `services/draft_job.py`): modele yalnızca doldurulmuş bilgi kartı satırları
+  (`[` içeren satır gitmez), yasak iddialar ve **doğrulanmış** tespitler gider; modelin kullandığı tespit kimlikleri
+  kodla süzülür. Gövde 90–140 kelime (şemada 80–155 dışı bir kez tekrar). İmza ve çıkış cümlesini model değil
+  `compose_full_body()` ekler (gönderim de bunu kullanmalı). `review_draft()` kartta/tespitte olmayan rakam ve link,
+  yasak terim, fiyat ve imza tekrarını uyarı olarak gösterir. Her üretim/düzenleme/geri dönüş yeni `EmailDraft`
+  sürümüdür; gönderilecek olan en son sürümdür.
 - Testler: `pip install -r requirements-dev.txt` sonra `pytest` (dış servisler mock'lanır, gerçek DB kullanılmaz).
 
 ---

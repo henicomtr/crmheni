@@ -15,10 +15,15 @@ from . import defaults
 from .countries import get_country_choices, get_country_name, normalize_country
 from .deps import check_access, check_same_origin, get_user_email
 from .models import (
-    COMPANY_TYPE_LABELS, COUNTRY_RULE_LABELS, STATUS_LABELS, CountryRule, ImportBatch, Prospect, ProspectContact,
-    ProspectJob, utcnow,
+    COMPANY_TYPE_LABELS, COUNTRY_RULE_LABELS, STATUS_LABELS, CountryRule, EmailDraft, ImportBatch, Prospect,
+    ProspectContact, ProspectJob, ProspectStatus, utcnow,
 )
-from .services import ai_client, crypto, info_finder, score_job
+from .services import ai_client, crypto, draft_job, info_finder, score_job
+from .services.drafting import (
+    ASK_LABELS, LANGUAGE_LABELS, MAX_BODY_CHARS, MAX_INSTRUCTION_CHARS, MAX_SUBJECT_CHARS, OFFER_LABELS,
+    ORIGIN_LABELS, compose_full_body, copy_draft_fields, count_words, get_card_facts, get_latest_draft,
+    get_primary_contact, get_usable_findings, review_draft, save_draft_version, suggest_language,
+)
 from .services.scoring import FINDING_LABELS, recompute_all_scores
 from .services.emails import CATEGORY_LABELS, CATEGORY_PRIORITY, MANUAL_CATEGORIES, check_plausible, normalize_email
 from .services.jobs import create_job, describe_job, get_active_job, get_latest_job, run_job
@@ -32,7 +37,8 @@ from .services.listing import (
     get_primary_email, query_prospects,
 )
 from .services.settings_service import (
-    add_event, check_signature_complete, get_country_rule, get_score_weights, get_settings, set_country_rule,
+    add_event, check_signature_complete, get_country_rule, get_optout_line, get_score_weights, get_settings,
+    set_country_rule,
 )
 
 router = APIRouter(prefix="/esk/musteri-bulma")
@@ -210,6 +216,11 @@ _CARD_MESSAGES = {
     "kaldirildi": ("ok", "Adres listeden kaldırıldı."),
     "puanla": ("ok", "Puanlama başladı; ilerleme aşağıda görünür."),
     "puan_suruyor": ("warn", "Bu firma için puanlama zaten sürüyor."),
+    "taslak": ("ok", "Taslak hazırlanıyor; ilerleme aşağıda görünür."),
+    "taslak_suruyor": ("warn", "Bu firma için taslak hazırlama zaten sürüyor."),
+    "duzenlendi": ("ok", "Elle düzenleme yeni sürüm olarak kaydedildi."),
+    "degisiklik_yok": ("warn", "Taslakta değişiklik yok; yeni sürüm açılmadı."),
+    "geri_alindi": ("ok", "Seçilen sürüm en son sürüm olarak yeniden açıldı."),
 }
 
 _CARD_ERRORS = {
@@ -220,6 +231,12 @@ _CARD_ERRORS = {
     "site_gecersiz": "Seçilen site geçersiz.",
     "site_var": "Firmanın web sitesi zaten kayıtlı; değiştirmek için bilgileri düzenleyin.",
     "sayfa_yok": "Puanlamak için önce \"Bilgileri bul\" ile siteyi tarayın.",
+    "taslak_ayar": "Dil, teklif türü veya istek seçimi geçersiz.",
+    "not_bos": "Yeniden yazdırmak için bir not yazın (ör. \"daha kısa\").",
+    "taslak_bos": "Konu ve gövde boş olamaz.",
+    "konu_uzun": f"Konu tek satır ve en fazla {MAX_SUBJECT_CHARS} karakter olmalı.",
+    "govde_uzun": f"Gövde en fazla {MAX_BODY_CHARS} karakter olabilir.",
+    "taslak_yok": "Taslak bulunamadı.",
 }
 
 
@@ -265,7 +282,45 @@ def _build_card_context(db: Session, admin, prospect: Prospect, **extra) -> dict
         "finding_labels": FINDING_LABELS,
         "ai_ready": ai_client.check_api_key(),
     }
+    context.update(_build_draft_context(db, prospect))
     context.update(extra)
+    return context
+
+
+def _build_draft_context(db: Session, prospect: Prospect) -> dict:
+    # Taslak kartı: son sürüm, gönderilecek hali, uyarılar, sürüm geçmişi, iş durumu
+    settings = get_settings(db)
+    latest_job = get_latest_job(db, prospect.id, draft_job.JOB_KIND)
+    active = latest_job if latest_job and latest_job.status in ("bekliyor", "calisiyor") else None
+    drafts = sorted(prospect.drafts, key=lambda draft: draft.version, reverse=True)
+    draft = drafts[0] if drafts else None
+    context = {
+        "drafts": drafts,
+        "draft": draft,
+        "draft_job": latest_job,
+        "active_draft_job": active,
+        "language_labels": LANGUAGE_LABELS,
+        "offer_labels": OFFER_LABELS,
+        "ask_labels": ASK_LABELS,
+        "origin_labels": ORIGIN_LABELS,
+        "suggested_language": suggest_language(prospect.country),
+        "draft_contact": get_primary_contact(prospect),
+        "usable_findings_count": len(get_usable_findings(prospect)),
+        "signature_ok": check_signature_complete(settings.signature),
+        "max_instruction_chars": MAX_INSTRUCTION_CHARS,
+        "max_subject_chars": MAX_SUBJECT_CHARS,
+        "max_body_chars": MAX_BODY_CHARS,
+        "draft_full_body": None,
+        "draft_warnings": [],
+        "draft_words": 0,
+    }
+    if draft:
+        context["draft_full_body"] = compose_full_body(draft.body, settings.signature or "",
+                                                       get_optout_line(settings, draft.language))
+        context["draft_warnings"] = review_draft(draft.subject, draft.body, get_card_facts(settings),
+                                                 get_usable_findings(prospect), settings.signature or "",
+                                                 extra_allowed=prospect.name)
+        context["draft_words"] = count_words(draft.body)
     return context
 
 
@@ -482,6 +537,127 @@ def start_scoring(prospect_id: int, request: Request, background_tasks: Backgrou
     db.commit()
     background_tasks.add_task(run_job, job.id)
     return RedirectResponse(f"{BASE}/firma/{prospect_id}?puanla=1#puan", status_code=303)
+
+
+# ── Mail taslağı (hazırla, notla yeniden yaz, elle düzenle, eski sürüme dön) ──
+
+def _start_draft_job(db: Session, prospect: Prospect, admin, params: dict,
+                     background_tasks: BackgroundTasks) -> RedirectResponse:
+    # Taslak işini başlat; süren iş varsa yenisini açma
+    job, is_new = create_job(db, prospect.id, draft_job.JOB_KIND, get_user_email(admin), params)
+    if not is_new:
+        return RedirectResponse(f"{BASE}/firma/{prospect.id}?taslak_suruyor=1#taslak", status_code=303)
+    db.commit()
+    background_tasks.add_task(run_job, job.id)
+    return RedirectResponse(f"{BASE}/firma/{prospect.id}?taslak=1#taslak", status_code=303)
+
+
+def _get_draft_or_none(db: Session, prospect_id: int, draft_id: int) -> Optional[EmailDraft]:
+    # Taslak bu firmaya mı ait?
+    draft = db.get(EmailDraft, draft_id)
+    return draft if draft and draft.prospect_id == prospect_id else None
+
+
+def _draft_guard(db: Session, request: Request, admin, prospect_id: int):
+    # Ortak kontroller → (firma, hata yönlendirmesi)
+    redirect = check_access(admin)
+    if redirect:
+        return None, redirect
+    prospect = _get_prospect_or_none(db, prospect_id)
+    if not prospect:
+        return None, RedirectResponse(BASE, status_code=302)
+    if not check_same_origin(request):
+        return None, RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=origin", status_code=303)
+    return prospect, None
+
+
+@router.post("/firma/{prospect_id}/taslak-hazirla")
+async def start_drafting(prospect_id: int, request: Request, background_tasks: BackgroundTasks,
+                         db: Session = Depends(get_db), admin=Depends(admin_required)):
+    # Seçilen dil / teklif / istekle yeni taslak yazdır (gönderim yok)
+    prospect, redirect = _draft_guard(db, request, admin, prospect_id)
+    if redirect:
+        return redirect
+    form = await request.form()
+    language = (form.get("language") or "").strip()
+    offer_type = (form.get("offer_type") or "").strip()
+    ask_type = (form.get("ask_type") or "otomatik").strip()
+    if language not in LANGUAGE_LABELS or offer_type not in OFFER_LABELS or ask_type not in ASK_LABELS:
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=taslak_ayar#taslak", status_code=303)
+    return _start_draft_job(db, prospect, admin, {"language": language, "offer_type": offer_type,
+                                                  "ask_type": ask_type}, background_tasks)
+
+
+@router.post("/firma/{prospect_id}/taslak/{draft_id}/yeniden-yaz")
+async def rewrite_draft(prospect_id: int, draft_id: int, request: Request, background_tasks: BackgroundTasks,
+                        db: Session = Depends(get_db), admin=Depends(admin_required)):
+    # "daha kısa", "daha resmi" gibi notla yeni sürüm yazdır
+    prospect, redirect = _draft_guard(db, request, admin, prospect_id)
+    if redirect:
+        return redirect
+    draft = _get_draft_or_none(db, prospect_id, draft_id)
+    if not draft:
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=taslak_yok#taslak", status_code=303)
+    form = await request.form()
+    instruction = " ".join((form.get("instruction") or "").split())[:MAX_INSTRUCTION_CHARS]
+    if not instruction:
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=not_bos#taslak", status_code=303)
+    return _start_draft_job(db, prospect, admin, {"base_draft_id": draft.id, "instruction": instruction},
+                            background_tasks)
+
+
+@router.post("/firma/{prospect_id}/taslak/{draft_id}/duzenle")
+async def edit_draft(prospect_id: int, draft_id: int, request: Request, db: Session = Depends(get_db),
+                     admin=Depends(admin_required)):
+    # Elle düzenleme: yeni sürüm açar (eski sürümler değişmez)
+    prospect, redirect = _draft_guard(db, request, admin, prospect_id)
+    if redirect:
+        return redirect
+    draft = _get_draft_or_none(db, prospect_id, draft_id)
+    if not draft:
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=taslak_yok#taslak", status_code=303)
+    form = await request.form()
+    subject = (form.get("subject") or "").strip()
+    body = (form.get("body") or "").replace("\r\n", "\n").strip()
+    if not subject or not body:
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=taslak_bos#taslak", status_code=303)
+    if len(subject) > MAX_SUBJECT_CHARS or "\n" in subject:
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=konu_uzun#taslak", status_code=303)
+    if len(body) > MAX_BODY_CHARS:
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=govde_uzun#taslak", status_code=303)
+    if subject == draft.subject and body == draft.body:
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?degisiklik_yok=1#taslak", status_code=303)
+    fields = copy_draft_fields(draft)
+    # Metin değiştiği için eski çeviri artık geçerli değil
+    fields.update(subject=subject, body=body, subject_tr=None, body_tr=None, model=None)
+    new_draft = save_draft_version(db, prospect.id, origin="elle", created_by=get_user_email(admin), **fields)
+    add_event(db, prospect.id, "taslak", f"Taslak v{new_draft.version} elle düzenlendi (v{draft.version} üzerinden).",
+              get_user_email(admin), data={"draft_id": new_draft.id, "version": new_draft.version})
+    if prospect.status in (ProspectStatus.YENI, ProspectStatus.BILGI_BULUNDU):
+        prospect.status = ProspectStatus.TASLAK_HAZIR
+    db.commit()
+    return RedirectResponse(f"{BASE}/firma/{prospect_id}?duzenlendi=1#taslak", status_code=303)
+
+
+@router.post("/firma/{prospect_id}/taslak/{draft_id}/geri-al")
+def restore_draft(prospect_id: int, draft_id: int, request: Request, db: Session = Depends(get_db),
+                  admin=Depends(admin_required)):
+    # Eski bir sürümü en son sürüm olarak yeniden aç (kopya; geçmiş silinmez)
+    prospect, redirect = _draft_guard(db, request, admin, prospect_id)
+    if redirect:
+        return redirect
+    draft = _get_draft_or_none(db, prospect_id, draft_id)
+    if not draft:
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=taslak_yok#taslak", status_code=303)
+    latest = get_latest_draft(db, prospect_id)
+    if latest and latest.id == draft.id:
+        return RedirectResponse(f"{BASE}/firma/{prospect_id}?degisiklik_yok=1#taslak", status_code=303)
+    new_draft = save_draft_version(db, prospect.id, origin="geri_al", created_by=get_user_email(admin),
+                                   instruction=f"v{draft.version} sürümüne dönüldü", **copy_draft_fields(draft))
+    add_event(db, prospect.id, "taslak", f"Taslak v{new_draft.version}: v{draft.version} sürümüne dönüldü.",
+              get_user_email(admin), data={"draft_id": new_draft.id, "version": new_draft.version})
+    db.commit()
+    return RedirectResponse(f"{BASE}/firma/{prospect_id}?geri_alindi=1#taslak", status_code=303)
 
 
 # ── Mail adresleri (elle ekleme, birincil, kaldırma) ─────────────────────────

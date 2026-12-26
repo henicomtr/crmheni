@@ -284,9 +284,180 @@
             {% endif %}
         </div>
 
-        <div class="pb-card">
-            <h2 class="pb-card-title">Mail taslağı</h2>
-            <p class="pb-hint" style="margin:0">"Mail hazırla" 5. adımda, "Gönder" 6. adımda gelecek.</p>
+        <div class="pb-card" id="taslak">
+            <div class="pb-card-head">
+                <h2 class="pb-card-title">Mail taslağı
+                    {% if draft %}<span class="pb-badge">v{{ draft.version }}</span>{% endif %}
+                </h2>
+            </div>
+            {% if not ai_ready %}<div class="pb-alert pb-alert-warn" style="margin:0 0 10px">ANTHROPIC_API_KEY tanımlı değil; Claude ile taslak yazılamaz (elle düzenleme çalışır).</div>{% endif %}
+            {% if not signature_ok %}<div class="pb-alert pb-alert-warn" style="margin:0 0 10px">İmza tamamlanmamış (Ayarlar → İmza); gönderim açılmaz.</div>{% endif %}
+
+            {% if active_draft_job %}
+            <div class="pb-job" data-job-id="{{ active_draft_job.id }}" data-anchor="taslak">
+                <div class="pb-progress"><div class="pb-progress-bar" style="width:{{ active_draft_job.progress }}%"></div></div>
+                <div class="pb-hint pb-job-message">{{ active_draft_job.message or 'Sırada' }}</div>
+            </div>
+            {% elif draft_job and draft_job.status in ('hata', 'yarida_kaldi') %}
+            <div class="pb-alert pb-alert-error" style="margin:0 0 10px">Son taslak denemesi: {{ draft_job.message }}</div>
+            {% endif %}
+
+            {% macro draft_settings_form(button_label, current=None) %}
+            <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/taslak-hazirla" data-once>
+                <div class="pb-form-grid pb-form-grid-3">
+                    <div class="pb-form-group">
+                        <label class="pb-label" for="draft_language{{ '_new' if current else '' }}">Dil</label>
+                        {% set selected_language = current.language if current else suggested_language %}
+                        <select class="pb-select" id="draft_language{{ '_new' if current else '' }}" name="language">
+                            {% for code, label in language_labels.items() %}<option value="{{ code }}" {% if code == selected_language %}selected{% endif %}>{{ label }}{% if code == suggested_language %} (ülkeye göre önerilen){% endif %}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="pb-form-group">
+                        <label class="pb-label" for="draft_offer{{ '_new' if current else '' }}">Teklif</label>
+                        <select class="pb-select" id="draft_offer{{ '_new' if current else '' }}" name="offer_type">
+                            {% for code, label in offer_labels.items() %}<option value="{{ code }}" {% if current and current.offer_type == code or (not current and code == 'ikisi') %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                        </select>
+                    </div>
+                    <div class="pb-form-group">
+                        <label class="pb-label" for="draft_ask{{ '_new' if current else '' }}">İstek</label>
+                        <select class="pb-select" id="draft_ask{{ '_new' if current else '' }}" name="ask_type">
+                            {% for code, label in ask_labels.items() %}<option value="{{ code }}" {% if current and current.ask_type == code or (not current and code == 'otomatik') %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                        </select>
+                    </div>
+                </div>
+                <div style="margin-top:12px"><button class="pb-btn {% if not current %}pb-btn-primary{% endif %}" type="submit" {% if not ai_ready %}disabled{% endif %}>{{ button_label }}</button></div>
+            </form>
+            {% endmacro %}
+
+            {% if not draft %}
+                {% if not active_draft_job %}
+                <p class="pb-hint" style="margin:0 0 12px">
+                    Claude, bilgi kartındaki gerçekler ve {% if usable_findings_count %}{{ usable_findings_count }} doğrulanmış tespitle{% else %}doğrulanmış tespit olmadığı için nötr bir açılışla{% endif %}
+                    90–140 kelimelik bir taslak ve Türkçe çevirisini yazar. Taslak gönderilmez; imza ve çıkış cümlesini sistem ekler.
+                    {% if draft_contact %}<br>Alıcı: <strong>{{ draft_contact.email }}</strong> ({{ pb_contact_category_labels.get(draft_contact.category, draft_contact.category) }}){% else %}<br>Henüz mail adresi yok; taslak genel bir adrese göre yazılır.{% endif %}
+                </p>
+                {% if prospect.is_competitor %}<div class="pb-alert pb-alert-warn" style="margin:0 0 10px">Firma rakip üretici olarak işaretli.</div>{% endif %}
+                {{ draft_settings_form("Mail hazırla") }}
+                {% endif %}
+            {% else %}
+            <p class="pb-hint" style="margin:0 0 10px">
+                {{ language_labels.get(draft.language, draft.language) }} · {{ offer_labels.get(draft.offer_type, draft.offer_type) }}
+                · İstek: {{ ask_labels.get(draft.ask_type or 'otomatik', draft.ask_type) }}
+                · {{ origin_labels.get(draft.origin, draft.origin) }}{% if draft.model %} ({{ draft.model }}){% endif %}
+                · {{ draft.created_at.strftime('%d.%m.%Y %H:%M') }} UTC
+                {% if draft.instruction %}<br>Not: “{{ draft.instruction }}”{% endif %}
+            </p>
+
+            {% if draft_warnings %}
+            <div class="pb-alert pb-alert-warn" style="margin:0 0 12px">
+                <strong>Göndermeden önce kontrol edin:</strong>
+                <ul class="pb-plain-list" style="word-break:normal">{% for warning in draft_warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+            </div>
+            {% endif %}
+
+            <div class="pb-draft-grid">
+                <div>
+                    <h3 class="pb-subtitle-sm" style="margin-top:0">Taslak ({{ language_labels.get(draft.language, draft.language) }}) · {{ draft_words }} kelime</h3>
+                    <div class="pb-mail-subject">{{ draft.subject }}</div>
+                    <div class="pb-mail-body" {% if draft.language == 'ar' %}dir="rtl"{% endif %}>{{ draft.body }}</div>
+                </div>
+                {% if draft.language != 'tr' %}
+                <div>
+                    <h3 class="pb-subtitle-sm" style="margin-top:0">Türkçe çeviri</h3>
+                    {% if draft.body_tr %}
+                    <div class="pb-mail-subject">{{ draft.subject_tr or '' }}</div>
+                    <div class="pb-mail-body pb-mail-translation">{{ draft.body_tr }}</div>
+                    {% else %}
+                    <p class="pb-hint">Elle düzenlenen sürümün çevirisi yok. Çeviri için "Notla yeniden yaz" ile ör. "metni değiştirmeden aynen koru" yazabilirsiniz.</p>
+                    {% endif %}
+                </div>
+                {% endif %}
+            </div>
+
+            <h3 class="pb-subtitle-sm">Kullanılan tespitler</h3>
+            {% if draft.used_findings %}
+            <ul class="pb-evidence">
+                {% for item in draft.used_findings %}
+                <li>
+                    <div><strong>{{ item.label }}:</strong> {% if item.key == 'company_type' %}{{ pb_company_type_labels.get(item.value, item.value) }}{% elif item.value == 'evet' %}evet{% elif item.value == 'hayir' %}hayır{% else %}{{ item.value }}{% endif %}</div>
+                    <blockquote>“{{ item.quote }}”</blockquote>
+                    {% if item.source_url %}<a class="pb-link" style="font-size:12px" href="{{ item.source_url }}" target="_blank" rel="noopener noreferrer">{{ item.source_url }}</a>{% endif %}
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="pb-hint" style="margin:0">Hiçbir tespit kullanılmadı; açılış nötr.</p>
+            {% endif %}
+
+            <details class="pb-details" open>
+                <summary>Gönderilecek hali (imza ve çıkış cümlesi dahil)</summary>
+                <div class="pb-mail-subject">{{ draft.subject }}</div>
+                <div class="pb-mail-body pb-mail-final" {% if draft.language == 'ar' %}dir="rtl"{% endif %}>{{ draft_full_body }}</div>
+                <p class="pb-hint">Alıcı, ekler ve son onay "Gönder" adımında gösterilir. Gönder 6. adımda eklenecek.</p>
+            </details>
+
+            <details class="pb-details" {% if request and request.query_params.get('hata') in ('taslak_bos', 'konu_uzun', 'govde_uzun') %}open{% endif %}>
+                <summary>Elle düzenle</summary>
+                <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/taslak/{{ draft.id }}/duzenle" data-once>
+                    <div class="pb-form-group">
+                        <label class="pb-label" for="edit_subject">Konu</label>
+                        <input class="pb-input" id="edit_subject" name="subject" value="{{ draft.subject }}" maxlength="{{ max_subject_chars }}" required>
+                    </div>
+                    <div class="pb-form-group" style="margin-top:10px">
+                        <label class="pb-label" for="edit_body">Gövde (imza ve çıkış cümlesi olmadan)</label>
+                        <textarea class="pb-textarea" id="edit_body" name="body" rows="12" maxlength="{{ max_body_chars }}" required data-word-count="edit_body_count">{{ draft.body }}</textarea>
+                        <span class="pb-hint" id="edit_body_count"></span>
+                    </div>
+                    <div style="margin-top:10px"><button class="pb-btn pb-btn-primary" type="submit">Yeni sürüm olarak kaydet</button></div>
+                </form>
+            </details>
+
+            <details class="pb-details">
+                <summary>Notla yeniden yaz</summary>
+                <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/taslak/{{ draft.id }}/yeniden-yaz" data-once>
+                    <div class="pb-quick-notes">
+                        {% for note in ['Daha kısa', 'Daha resmi', 'Daha sade', 'Açılışı değiştir'] %}
+                        <button class="pb-btn pb-btn-small" type="submit" name="instruction" value="{{ note }}" {% if not ai_ready or active_draft_job %}disabled{% endif %}>{{ note }}</button>
+                        {% endfor %}
+                    </div>
+                </form>
+                <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/taslak/{{ draft.id }}/yeniden-yaz" data-once class="pb-note-form" style="margin:10px 0 0">
+                    <input class="pb-input" name="instruction" maxlength="{{ max_instruction_chars }}" placeholder="Kendi notunuz (ör. fiyat listesi yerine doğru kişiyi sor)" required>
+                    <button class="pb-btn" type="submit" {% if not ai_ready or active_draft_job %}disabled{% endif %}>Yeniden yaz</button>
+                </form>
+            </details>
+
+            <details class="pb-details">
+                <summary>Farklı dil / teklif ile yeni taslak</summary>
+                {{ draft_settings_form("Yeni taslak yaz", draft) }}
+            </details>
+
+            {% if drafts | length > 1 %}
+            <details class="pb-details">
+                <summary>Sürüm geçmişi ({{ drafts | length }})</summary>
+                <ul class="pb-evidence">
+                    {% for item in drafts %}
+                    <li>
+                        <div class="pb-version-head">
+                            <div><strong>v{{ item.version }}</strong> · {{ origin_labels.get(item.origin, item.origin) }} · {{ language_labels.get(item.language, item.language) }} · {{ item.created_at.strftime('%d.%m.%Y %H:%M') }}{% if item.created_by %} · {{ item.created_by }}{% endif %}
+                                {% if item.instruction %}<br><span class="pb-hint">“{{ item.instruction }}”</span>{% endif %}</div>
+                            {% if not loop.first %}
+                            <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/taslak/{{ item.id }}/geri-al" data-once>
+                                <button class="pb-btn pb-btn-small" type="submit">Bu sürüme dön</button>
+                            </form>
+                            {% else %}<span class="pb-badge pb-badge-ok">güncel</span>{% endif %}
+                        </div>
+                        <details>
+                            <summary class="pb-hint" style="cursor:pointer">Metni göster</summary>
+                            <div class="pb-mail-subject">{{ item.subject }}</div>
+                            <div class="pb-mail-body">{{ item.body }}</div>
+                        </details>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </details>
+            {% endif %}
+            {% endif %}
         </div>
 
         <form method="post" action="/esk/musteri-bulma/firma/{{ prospect.id }}/durum" class="pb-card">

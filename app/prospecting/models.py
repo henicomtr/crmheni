@@ -198,10 +198,13 @@ class EmailDraft(ProspectBase):
     offer_type = Column(String(20), nullable=False)              # ice_fresh | private_label | ikisi
     subject = Column(String(500), nullable=False)
     body = Column(Text, nullable=False)                          # imza ve çıkış cümlesi hariç gövde
+    subject_tr = Column(String(500), nullable=True)              # Türkçe çeviri (yalnızca gösterim)
     body_tr = Column(Text, nullable=True)                        # Türkçe çeviri (yalnızca gösterim)
+    ask_type = Column(String(20), nullable=True)                 # otomatik | fiyat_listesi | numune | dogru_kisi
+    model = Column(String(100), nullable=True)                   # taslağı yazan model (elle ise boş)
     used_findings = Column(JSON, nullable=True)                  # [{finding_id, key, source_url, quote}]
     instruction = Column(Text, nullable=True)                    # "daha kısa" gibi yeniden yazma notu
-    origin = Column(String(20), nullable=False, default="ai")    # ai | elle
+    origin = Column(String(20), nullable=False, default="ai")    # ai | elle | geri_al
     created_by = Column(String(255), nullable=True)
     created_at = Column(DateTime, nullable=False, default=utcnow)
 
