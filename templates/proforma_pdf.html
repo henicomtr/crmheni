@@ -190,11 +190,6 @@
       min-height: 40px;
       display: block;
     }
-    .sig-image {
-      max-height: 35px;
-      max-width: 90px;
-      object-fit: contain;
-    }
     .sig-line-empty {
       border-top: 1px solid #bbb;
       margin-top: 60px;
@@ -222,9 +217,9 @@
     <tr>
       <td class="top-border" style="width:54%">
         {% if logo_data_url %}
-          <img src="{{ logo_data_url }}" alt="Heni Kozmetik" width="155">
+          <img src="{{ logo_data_url }}" alt="{{ company.short_name|e }}" width="{{ logo_size[0] }}" height="{{ logo_size[1] }}">
         {% else %}
-          <div class="company-name">HENI KOZMETIK</div>
+          <div class="company-name">{{ company.short_name|e }}</div>
         {% endif %}
       </td>
       <td class="top-border invoice-title-cell" style="width:46%">
@@ -252,16 +247,17 @@
     {% set buyer_contact_str = '&mdash;' %}
   {% endif %}
 
-  {# Satıcı satırları — sabit bilgiler #}
-  {% set seller_rows = [
-    ('Company',    'Heni Kozmetik Kimya Sanayi Ticaret Ltd. &#350;ti.'),
-    ('Address',    'Eski&#351;ehir, T&uuml;rkiye'),
-    ('Tax Office', 'ESKISEHIR'),
-    ('Tax Number', '4611031395'),
-    ('Phone',      '+902129092626'),
-    ('Mobile',     '+905050383561'),
-    ('E-mail',     'export@heni.com.tr')
-  ] %}
+  {# Satıcı satırları — seçilen firmadan; boş alanlar yazılmaz #}
+  {% set seller_rows = [] %}
+  {% for label, value in [
+    ('Company',    company.legal_name),
+    ('Address',    company.address),
+    ('Tax Office', company.tax_office),
+    ('Tax Number', company.tax_number),
+    ('Phone',      company.phone),
+    ('Mobile',     company.mobile),
+    ('E-mail',     company.email)
+  ] if value %}{% set _ = seller_rows.append((label, value|e)) %}{% endfor %}
 
   {# Alıcı satırları — fatura verisinden #}
   {% set buyer_rows = [
@@ -365,9 +361,9 @@
       <tr>
         <td>
           {% if logo_data_url %}
-            <img src="{{ logo_data_url }}" alt="Heni Kozmetik" width="70">
+            <img src="{{ logo_data_url }}" alt="{{ company.short_name|e }}" width="{{ logo_small_size[0] }}" height="{{ logo_small_size[1] }}">
           {% else %}
-            <span class="page2-co">HENI KOZMETIK</span>
+            <span class="page2-co">{{ company.short_name|e }}</span>
           {% endif %}
         </td>
         <td class="page2-ref">{{ invoice.pi_number }} &nbsp;|&nbsp; {{ invoice.issue_date }} &nbsp;|&nbsp; Continued</td>
@@ -387,7 +383,7 @@
     {# Banka satırları #}
     {% set bank_rows = [
       ('Bank Name',     invoice.bank_name  or '&mdash;'),
-      ('Account Name',  'HENI KOZMETIK KIMYA SAN.TIC.LTD.STI.'),
+      ('Account Name',  (company.account_name or company.legal_name)|e),
       ('IBAN',          invoice.bank_iban  or '&mdash;'),
       ('SWIFT Code',    invoice.bank_swift or '&mdash;'),
       ('Currency',      invoice.currency)
@@ -452,14 +448,14 @@
         <!-- ── Satıcı imza kutusu ── -->
         <td class="sig-box" width="50%">
           <div class="sig-box-title">Seller — Authorized Signature &amp; Stamp</div>
-          <div class="sig-company" style="white-space: nowrap; font-size: 9px;">HENI KOZMETIK KIMYA SAN.TIC.LTD.STI.</div>
+          <div class="sig-company" style="font-size: 9px;">{{ (company.account_name or company.legal_name)|e }}</div>
           <div class="sig-contact">
-            Eski&#351;ehir / T&uuml;rkiye<br>
-            export@heni.com.tr &nbsp;|&nbsp; www.heni.com.tr
+            {{ (company.city_line or '')|e }}<br>
+            {{ (company.email or '')|e }}{% if company.email and company.website %} &nbsp;|&nbsp; {% endif %}{{ (company.website or '')|e }}
           </div>
           {% if signature_data_url %}
             <div class="sig-image-wrap">
-              <img src="{{ signature_data_url }}" alt="Signature" class="sig-image">
+              <img src="{{ signature_data_url }}" alt="Signature" width="{{ signature_size[0] }}" height="{{ signature_size[1] }}">
             </div>
           {% else %}
             <div class="sig-line-empty">Signature / Stamp</div>

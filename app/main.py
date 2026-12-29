@@ -525,6 +525,19 @@ def _migrate_proforma():
 
 _migrate_proforma()
 
+# ── Proforma firmaları (Heni / Aden) ─────────────────────────────────
+def _migrate_proforma_companies():
+    """Firma tablosunu, proformalardaki firma kolonunu ve varsayılan firmaları ekler."""
+    from .services.proforma_company_service import create_company_schema, create_default_companies
+    create_company_schema(engine)
+    db = SessionLocal()
+    try:
+        create_default_companies(db)
+    finally:
+        db.close()
+
+_migrate_proforma_companies()
+
 # ── Indexing kuyruğu tablosu ─────────────────────────────────────────
 def _migrate_indexing_queue():
     """indexing_queue tablosunu oluşturur (yoksa)."""

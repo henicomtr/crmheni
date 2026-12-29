@@ -15,11 +15,20 @@ import json
 
 from .database import get_db
 from .models import ProformaInvoice, ProformaItem, SiteSettings, User, Customer, AccountTransaction
-from .config import SECRET_KEY, ALGORITHM, BANK_ACCOUNTS
+from .config import SECRET_KEY, ALGORITHM
 from .services.proforma_service import (
     generate_pdf_bytes,
     send_proforma_email,
     generate_next_pi_number,
+)
+from .services.proforma_company_service import (
+    PROFORMA_CURRENCIES,
+    get_companies,
+    get_company,
+    get_send_problems,
+    normalize_code,
+    save_company_image,
+    update_company_from_form,
 )
 
 from jose import jwt, JWTError
@@ -74,6 +83,7 @@ def list_proformalar(
     request: Request,
     status: Optional[str] = None,
     q: Optional[str] = None,
+    firma: Optional[str] = None,
     db: Session = Depends(get_db),
 ):
     result = _require_permission(request, db, "proformalar")
@@ -84,6 +94,8 @@ def list_proformalar(
     query = db.query(ProformaInvoice)
     if status:
         query = query.filter(ProformaInvoice.status == status)
+    if firma:
+        query = query.filter(ProformaInvoice.company_code == firma)
     if q:
         query = query.filter(
             ProformaInvoice.pi_number.ilike(f"%{q}%")
@@ -98,7 +110,64 @@ def list_proformalar(
         "proformalar": proformalar,
         "status_filter": status or "",
         "q": q or "",
+        "firma_filter": firma or "",
+        "companies": get_companies(db),
     })
+
+
+# ────────────────────────────────────────────────────────────────────
+# FİRMA BİLGİLERİ — logo, imza, unvan ve banka hesapları
+# IBAN ve imza değiştirdiği için "site_ayarlari" izni ister.
+# ────────────────────────────────────────────────────────────────────
+
+@router.get("/esk/proformalar/firmalar", response_class=HTMLResponse)
+def list_proforma_companies(request: Request, db: Session = Depends(get_db)):
+    result = _require_permission(request, db, "site_ayarlari")
+    if isinstance(result, RedirectResponse):
+        return result
+    return _render_companies(request, db, result, saved=request.query_params.get("saved", ""))
+
+
+@router.post("/esk/proformalar/firmalar/{code}", response_class=HTMLResponse)
+async def update_proforma_company(code: str, request: Request, db: Session = Depends(get_db)):
+    result = _require_permission(request, db, "site_ayarlari")
+    if isinstance(result, RedirectResponse):
+        return result
+    company = get_company(db, code)
+    if not company:
+        return RedirectResponse("/esk/proformalar/firmalar", status_code=303)
+
+    form = await request.form()
+    errors = update_company_from_form(company, form)
+    for kind in ("logo", "signature"):
+        upload = form.get(kind)
+        if upload is not None and getattr(upload, "filename", ""):
+            if errors:
+                continue  # Kayıt yapılmayacak; boşuna dosya yazma
+            try:
+                setattr(company, f"{kind}_url", save_company_image(await upload.read(), company.code, kind))
+            except ValueError as exc:
+                errors.append(str(exc))
+        elif form.get(f"remove_{kind}"):
+            setattr(company, f"{kind}_url", None)
+
+    if errors:
+        # Girilen değerler ekranda kalsın ama veritabanına yazılmasın (commit yok)
+        return _render_companies(request, db, result, errors=errors, error_code=code, status_code=400)
+    db.commit()
+    return RedirectResponse(f"/esk/proformalar/firmalar?saved={company.code}#{company.code}", status_code=303)
+
+
+def _render_companies(request, db, current_user, saved="", errors=None, error_code="", status_code=200):
+    return templates.TemplateResponse("admin_proforma_companies.html", {
+        "request": request,
+        "current_user": current_user,
+        "companies": get_companies(db),
+        "currencies": PROFORMA_CURRENCIES,
+        "saved": saved,
+        "errors": errors or [],
+        "error_code": error_code,
+    }, status_code=status_code)
 
 
 # ────────────────────────────────────────────────────────────────────
@@ -116,7 +185,6 @@ def new_proforma_form(
     current_user = result
 
     settings = _get_settings(db)
-    next_pi = generate_next_pi_number(db)
     today = datetime.utcnow().strftime("%d.%m.%Y")
 
     return templates.TemplateResponse("admin_proforma_form.html", {
@@ -124,7 +192,8 @@ def new_proforma_form(
         "current_user": current_user,
         "settings": settings,
         "invoice": None,
-        "next_pi": next_pi,
+        "company_error": request.query_params.get("error") == "company",
+        **_get_company_form_context(db),
         "today": today,
         "mode": "create",
     })
@@ -145,7 +214,11 @@ async def create_proforma(
     current_user = result
 
     form = await request.form()
-    invoice = _build_invoice_from_form(form, db)
+    company = get_company(db, form.get("company_code") or "")
+    if not company:
+        # Firma seçilmeden proforma kesilmesin
+        return RedirectResponse("/esk/proformalar/yeni?error=company", status_code=303)
+    invoice = _build_invoice_from_form(form, db, company)
     invoice.created_by = current_user.id
     db.add(invoice)
     db.flush()  # ID ata, items için gerekli
@@ -186,6 +259,8 @@ def proforma_detail(
         "invoice": invoice,
         "settings": settings,
         "revision_chain": revision_chain,
+        "company": get_company(db, invoice.company_code),
+        "send_problems": get_send_problems(invoice, get_companies(db)),
     })
 
 
@@ -215,7 +290,8 @@ def edit_proforma_form(
         "current_user": current_user,
         "settings": settings,
         "invoice": invoice,
-        "next_pi": invoice.pi_number,
+        "company_error": False,
+        **_get_company_form_context(db, invoice),
         "today": invoice.issue_date,
         "mode": "edit",
     })
@@ -240,7 +316,10 @@ async def update_proforma(
         return RedirectResponse("/esk/proformalar", status_code=302)
 
     form = await request.form()
-    _update_invoice_from_form(invoice, form)
+    # Firma yalnızca taslakta değiştirilebilir; gönderilmiş belgenin satıcısı değişmez
+    company = get_company(db, form.get("company_code") or "") if invoice.status == "draft" else None
+    company = company or get_company(db, invoice.company_code)
+    _update_invoice_from_form(invoice, form, company)
 
     # Eski kalemleri sil, yenilerini ekle
     db.query(ProformaItem).filter(ProformaItem.invoice_id == invoice_id).delete()
@@ -271,12 +350,16 @@ def send_proforma(
         return JSONResponse({"ok": False, "error": "Proforma bulunamadı."}, status_code=404)
 
     settings = _get_settings(db)
+    problems = get_send_problems(invoice, get_companies(db))
+    if problems:
+        return JSONResponse({"ok": False, "error": "Banka bilgisi: " + " ".join(problems)}, status_code=400)
+    company = get_company(db, invoice.company_code)
 
     try:
         print(f"[proforma] PDF üretimi başlıyor: invoice_id={invoice_id}", flush=True)
-        pdf_bytes = generate_pdf_bytes(invoice, settings)
+        pdf_bytes = generate_pdf_bytes(invoice, company)
         print(f"[proforma] PDF hazır ({len(pdf_bytes)} byte), mail gönderiliyor...", flush=True)
-        send_proforma_email(invoice, settings, pdf_bytes)
+        send_proforma_email(invoice, settings, pdf_bytes, company)
         invoice.status = "sent"
         invoice.sent_at = datetime.utcnow()
         db.commit()
@@ -306,8 +389,8 @@ def download_pdf(
     if not invoice:
         return RedirectResponse("/esk/proformalar", status_code=302)
 
-    settings = _get_settings(db)
-    pdf_bytes = generate_pdf_bytes(invoice, settings)
+    company = get_company(db, invoice.company_code)
+    pdf_bytes = generate_pdf_bytes(invoice, company)
 
     return Response(
         content=pdf_bytes,
@@ -338,11 +421,13 @@ def revise_proforma(
     # Orijinal proformayı "revised" durumuna al
     original.status = "revised"
 
-    # Yeni PI numarası — aynı yıl sıradaki numara
-    new_pi = generate_next_pi_number(db)
+    # Yeni PI numarası — aynı firmanın o yılki sıradaki numarası
+    company = get_company(db, original.company_code)
+    new_pi = generate_next_pi_number(db, company.pi_prefix)
 
     new_invoice = ProformaInvoice(
         pi_number        = new_pi,
+        company_code     = original.company_code,
         issue_date       = datetime.utcnow().strftime("%d.%m.%Y"),
         validity_days    = original.validity_days,
         incoterm         = original.incoterm,
@@ -488,16 +573,33 @@ def delete_proforma(
 # YARDIMCI FONKSİYONLAR
 # ────────────────────────────────────────────────────────────────────
 
-def _build_invoice_from_form(form, db) -> ProformaInvoice:
+def _get_company_form_context(db: Session, invoice: Optional[ProformaInvoice] = None) -> dict:
+    """Formdaki firma seçimi için banka hesaplarını ve sıradaki numaraları hazırlar."""
+    companies = get_companies(db)
+    company_data = {
+        company.code: {
+            "banks": company.get_bank_accounts(),
+            "next_pi": generate_next_pi_number(db, company.pi_prefix),
+        }
+        for company in companies
+    }
+    if invoice:
+        # Firma değiştirilip geri alınırsa belgenin kendi numarası dönsün
+        company_data[invoice.company_code]["next_pi"] = invoice.pi_number
+    return {"companies": companies, "company_data": company_data}
+
+
+def _build_invoice_from_form(form, db, company) -> ProformaInvoice:
     """Form verilerinden yeni ProformaInvoice nesnesi oluşturur."""
-    pi_number = form.get("pi_number") or generate_next_pi_number(db)
+    pi_number = form.get("pi_number") or generate_next_pi_number(db, company.pi_prefix)
     invoice = ProformaInvoice(pi_number=pi_number)
-    _update_invoice_from_form(invoice, form)
+    _update_invoice_from_form(invoice, form, company)
     return invoice
 
 
-def _update_invoice_from_form(invoice: ProformaInvoice, form) -> None:
+def _update_invoice_from_form(invoice: ProformaInvoice, form, company) -> None:
     """Form verilerini mevcut ProformaInvoice nesnesine uygular."""
+    invoice.company_code     = company.code
     invoice.pi_number        = form.get("pi_number", invoice.pi_number)
     invoice.issue_date       = form.get("issue_date", "") or datetime.utcnow().strftime("%d.%m.%Y")
     invoice.validity_days    = _int(form.get("validity_days"), 15)
@@ -514,12 +616,15 @@ def _update_invoice_from_form(invoice: ProformaInvoice, form) -> None:
     invoice.delivery_time    = form.get("delivery_time", "")
     invoice.payment_term     = form.get("payment_term", "")
     invoice.freight_cost     = _float(form.get("freight_cost"), 0.0)
-    # Currency'ye göre banka bilgilerini otomatik doldur; kullanıcı override edebildiği için form değerini önce dene
-    currency = invoice.currency or "USD"
-    bank_defaults = BANK_ACCOUNTS.get(currency, BANK_ACCOUNTS.get("USD", {}))
-    invoice.bank_name  = form.get("bank_name") or bank_defaults.get("name", "")
-    invoice.bank_iban  = form.get("bank_iban") or bank_defaults.get("iban", "")
-    invoice.bank_swift = form.get("bank_swift") or bank_defaults.get("swift", "")
+    # Banka: IBAN girilmişse formdaki üç alan aynen alınır; boşsa seçilen firmanın o para birimindeki
+    # hesabı gelir. Hesap yoksa boş kalır — başka para biriminin veya firmanın IBAN'ı kullanılmaz.
+    iban = normalize_code(form.get("bank_iban"))
+    bank = company.get_bank_accounts().get(invoice.currency or "USD", {})
+    if iban:
+        bank = {"name": form.get("bank_name", ""), "iban": iban, "swift": normalize_code(form.get("bank_swift"))}
+    invoice.bank_name  = bank.get("name", "")
+    invoice.bank_iban  = bank.get("iban", "")
+    invoice.bank_swift = bank.get("swift", "")
     invoice.notes            = form.get("notes", "")
 
 

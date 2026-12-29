@@ -2,21 +2,34 @@
 {% block title %}Proformalar — HENİ CRM{% endblock %}
 
 {% block content %}
+{% set company_names = {} %}
+{% for company in companies %}{% set _ = company_names.update({company.code: company.short_name}) %}{% endfor %}
 <div class="page-header">
   <div>
     <h1 class="page-title">Proforma Invoice</h1>
     <p class="page-subtitle">Tüm proforma faturaları yönetin, gönderin ve takip edin.</p>
   </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+  {% if current_user.has_permission('site_ayarlari') %}
+  <a href="/esk/proformalar/firmalar" class="btn btn-secondary">Firma Bilgileri</a>
+  {% endif %}
   <a href="/esk/proformalar/yeni" class="btn btn-primary">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
     Yeni Proforma
   </a>
+  </div>
 </div>
 
 <!-- Filtreler -->
 <div class="card mb-4">
   <form method="get" action="/esk/proformalar" class="filter-row">
     <input type="text" name="q" value="{{ q }}" placeholder="PI No, Firma, E-posta ara..." class="form-control" style="max-width:280px;">
+    <select name="firma" class="form-control" style="max-width:180px;">
+      <option value="">Tüm Firmalar</option>
+      {% for company in companies %}
+      <option value="{{ company.code }}" {% if firma_filter == company.code %}selected{% endif %}>{{ company.short_name }}</option>
+      {% endfor %}
+    </select>
     <select name="status" class="form-control" style="max-width:180px;">
       <option value="">Tüm Durumlar</option>
       <option value="draft"    {% if status_filter == 'draft'    %}selected{% endif %}>Taslak</option>
@@ -26,7 +39,7 @@
       <option value="rejected" {% if status_filter == 'rejected' %}selected{% endif %}>Reddedildi</option>
     </select>
     <button type="submit" class="btn btn-secondary">Filtrele</button>
-    {% if q or status_filter %}
+    {% if q or status_filter or firma_filter %}
     <a href="/esk/proformalar" class="btn btn-ghost">Temizle</a>
     {% endif %}
   </form>
@@ -42,6 +55,7 @@
       <thead>
         <tr>
           <th>PI Numarası</th>
+          <th>Firma</th>
           <th>Tarih</th>
           <th>Alıcı Firma</th>
           <th>Ülke</th>
@@ -60,6 +74,7 @@
             <span class="badge badge-info" style="font-size:10px;">Rev.{{ p.revision_number }}</span>
             {% endif %}
           </td>
+          <td><span class="badge {{ 'badge-green' if p.company_code == 'aden' else 'badge-info' }}">{{ company_names.get(p.company_code, p.company_code) }}</span></td>
           <td>{{ p.issue_date }}</td>
           <td>{{ p.buyer_company or '—' }}</td>
           <td>{{ p.buyer_country or '—' }}</td>
@@ -137,7 +152,7 @@
         <span class="pi-card-total">{% if p.grand_total %}{{ '{:,.2f}'.format(p.grand_total) }} {{ p.currency }}{% else %}—{% endif %}</span>
       </div>
       <div class="pi-card-row">
-        <span class="pi-card-meta">{{ p.issue_date }}{% if p.sent_at %} · Gönderildi: {{ p.sent_at.strftime('%d.%m.%Y') }}{% endif %}</span>
+        <span class="pi-card-meta"><span class="badge {{ 'badge-green' if p.company_code == 'aden' else 'badge-info' }}">{{ company_names.get(p.company_code, p.company_code) }}</span> {{ p.issue_date }}{% if p.sent_at %} · Gönderildi: {{ p.sent_at.strftime('%d.%m.%Y') }}{% endif %}</span>
         <div class="pi-card-actions">
           <a href="/esk/proformalar/{{ p.id }}" class="btn btn-sm btn-ghost" title="Görüntüle">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>

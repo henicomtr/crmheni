@@ -12,13 +12,32 @@
 
 <form method="post" action="{% if mode == 'edit' %}/esk/proformalar/{{ invoice.id }}/duzenle{% else %}/esk/proformalar/yeni{% endif %}" id="proformaForm">
 
+  <!-- ── Düzenleyen Firma ── -->
+  <div class="form-card">
+    <h3 class="form-section-title">Proformayı Düzenleyen Firma</h3>
+    {% if company_error %}<p style="color:#dc2626;font-size:13px;font-weight:600;margin-bottom:10px;">Proforma oluşturmak için firma seçin.</p>{% endif %}
+    {% set company_locked = invoice and invoice.status != 'draft' %}
+    <div class="form-grid-2">
+      <div class="form-group">
+        <label for="companySelect">Firma <span class="required">*</span></label>
+        <select name="company_code" id="companySelect" class="form-control" onchange="changeCompany()" required {% if company_locked %}disabled{% endif %}>
+          {% if not invoice %}<option value="">Firma seçin…</option>{% endif %}
+          {% for company in companies %}
+          <option value="{{ company.code }}" {% if invoice and invoice.company_code == company.code %}selected{% endif %}>{{ company.short_name }}</option>
+          {% endfor %}
+        </select>
+        <small class="form-hint">{% if company_locked %}Firma yalnızca taslak proformada değiştirilebilir.{% else %}Logo, imza, unvan, banka hesabı ve proforma numarası seçilen firmaya göre gelir.{% endif %}</small>
+      </div>
+    </div>
+  </div>
+
   <!-- ── Belge Meta ── -->
   <div class="form-card">
     <h3 class="form-section-title">Belge Bilgileri</h3>
     <div class="form-grid-4">
       <div class="form-group">
         <label>PI Numarası</label>
-        <input type="text" name="pi_number" value="{{ invoice.pi_number if invoice else next_pi }}" class="form-control" required>
+        <input type="text" name="pi_number" id="piNumber" value="{{ invoice.pi_number if invoice else '' }}" placeholder="Firma seçince gelir" class="form-control" required>
       </div>
       <div class="form-group">
         <label>Tarih</label>
@@ -30,7 +49,7 @@
       </div>
       <div class="form-group">
         <label>Para Birimi</label>
-        <select name="currency" id="currencySelect" class="form-control" onchange="fillBankInfo(this.value)">
+        <select name="currency" id="currencySelect" class="form-control" onchange="fillBankInfo()">
           {% for cur in ['USD','EUR','GBP','TRY'] %}
           <option value="{{ cur }}" {% if (invoice and invoice.currency == cur) or (not invoice and cur == 'USD') %}selected{% endif %}>{{ cur }}</option>
           {% endfor %}
@@ -180,7 +199,8 @@
   <!-- ── Banka Bilgileri ── -->
   <div class="form-card">
     <h3 class="form-section-title">Banka Bilgileri</h3>
-    <p class="form-hint mb-2" style="color:#0f3d56;font-weight:600;">Para birimine göre otomatik doldurulur. Gerekirse düzenleyebilirsiniz.</p>
+    <p class="form-hint mb-2" style="color:#0f3d56;font-weight:600;">Firma ve para birimine göre otomatik doldurulur. Gerekirse düzenleyebilirsiniz.</p>
+    <p id="bankWarning" style="display:none;background:#fffbeb;color:#92400e;border:1px solid #fde68a;border-radius:8px;padding:10px 14px;font-size:13px;margin-bottom:12px;"></p>
     <div class="form-grid-2">
       <div class="form-group">
         <label>Banka Adı</label>
@@ -190,13 +210,13 @@
       </div>
       <div class="form-group">
         <label>IBAN</label>
-        <input type="text" id="bankIban" name="bank_iban"
+        <input type="text" id="bankIban" name="bank_iban" oninput="updateBankWarning()"
           value="{{ invoice.bank_iban or '' if invoice else '' }}"
           class="form-control" style="font-family:monospace;">
       </div>
       <div class="form-group">
         <label>SWIFT / BIC Kodu</label>
-        <input type="text" id="bankSwift" name="bank_swift"
+        <input type="text" id="bankSwift" name="bank_swift" oninput="updateBankWarning()"
           value="{{ invoice.bank_swift or '' if invoice else '' }}"
           class="form-control">
       </div>
@@ -436,27 +456,49 @@ function updateTotals() {
 // Sayfa yüklendiğinde toplamları hesapla
 document.addEventListener('DOMContentLoaded', () => {
   updateTotals();
-  // Yeni proformada banka alanları boşsa currency'ye göre doldur
-  const bankIban = document.getElementById('bankIban');
-  if (bankIban && !bankIban.value.trim()) {
-    fillBankInfo(document.getElementById('currencySelect').value);
-  }
+  {% if not invoice %}
+  // Tarayıcı geri tuşuyla seçili firma korunmuşsa alanları eşitle
+  changeCompany();
+  {% else %}
+  updateBankWarning();
+  {% endif %}
 });
 
-// Para birimine göre banka bilgilerini otomatik doldurur
-const BANK_MAP = {
-  'USD': { name: 'TÜRKİYE HALK BANKASI A.Ş.', iban: 'TR910001200935100053000812', swift: 'TRHBTR2A' },
-  'EUR': { name: 'TÜRKİYE HALK BANKASI A.Ş.', iban: 'TR440001200935100058000650', swift: 'TRHBTR2A' },
-  'GBP': { name: 'TÜRKİYE HALK BANKASI A.Ş.', iban: 'TR340001200935100055000038', swift: 'TRHBTR2A' },
-  'TRY': { name: 'TÜRKİYE HALK BANKASI A.Ş.', iban: 'TR480001200935100010263677', swift: 'TRHBTR2A' },
-};
+// Firmaların banka hesapları ve sıradaki proforma numaraları (Firma Bilgileri ekranından)
+const COMPANY_DATA = {{ company_data | tojson }};
 
-function fillBankInfo(currency) {
-  const bank = BANK_MAP[currency];
-  if (!bank) return;
-  document.getElementById('bankName').value  = bank.name;
-  document.getElementById('bankIban').value  = bank.iban;
-  document.getElementById('bankSwift').value = bank.swift;
+// Seçilen firma ve para birimine göre banka alanlarını doldurur; hesap yoksa alanları boşaltır
+function fillBankInfo() {
+  const company = COMPANY_DATA[document.getElementById('companySelect').value];
+  const currency = document.getElementById('currencySelect').value;
+  const bank = (company && company.banks[currency]) || {};
+  document.getElementById('bankName').value  = bank.name  || '';
+  document.getElementById('bankIban').value  = bank.iban  || '';
+  document.getElementById('bankSwift').value = bank.swift || '';
+  updateBankWarning();
+}
+
+// Eksik IBAN / SWIFT için uyarı gösterir
+function updateBankWarning() {
+  const box = document.getElementById('bankWarning');
+  const currency = document.getElementById('currencySelect').value;
+  let message = '';
+  if (document.getElementById('companySelect').value) {
+    if (!document.getElementById('bankIban').value.trim()) {
+      message = 'Seçilen firmanın ' + currency + ' hesabı kayıtlı değil. IBAN girilmeden proforma mail ile gönderilemez.';
+    } else if (currency !== 'TRY' && !document.getElementById('bankSwift').value.trim()) {
+      message = 'SWIFT kodu boş. Dövizli proforma SWIFT girilmeden mail ile gönderilemez.';
+    }
+  }
+  box.textContent = message;
+  box.style.display = message ? 'block' : 'none';
+}
+
+// Firma değişince numara ve banka bilgileri de değişir
+function changeCompany() {
+  const company = COMPANY_DATA[document.getElementById('companySelect').value];
+  document.getElementById('piNumber').value = company ? company.next_pi : '';
+  fillBankInfo();
 }
 </script>
 {% endblock %}

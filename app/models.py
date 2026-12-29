@@ -885,6 +885,39 @@ class PricingResult(Base):
 # PROFORMA INVOICE — Uluslararası B2B proforma fatura sistemi
 # ─────────────────────────────────────────────────────────────────────
 
+class ProformaCompany(Base):
+    """Proformayı düzenleyen satıcı firma (Heni / Aden): kimlik, banka, logo ve imza."""
+    __tablename__ = "proforma_companies"
+
+    id             = Column(Integer, primary_key=True, index=True)
+    code           = Column(String(20), unique=True, nullable=False, index=True)  # heni | aden
+    short_name     = Column(String, nullable=False)   # Logo yoksa başlıkta görünür
+    legal_name     = Column(String, nullable=False)
+    account_name   = Column(String, nullable=True)    # Banka hesap adı
+    address        = Column(Text,   nullable=True)
+    city_line      = Column(String, nullable=True)    # İmza kutusundaki şehir / ülke
+    tax_office     = Column(String, nullable=True)
+    tax_number     = Column(String, nullable=True)
+    phone          = Column(String, nullable=True)
+    mobile         = Column(String, nullable=True)
+    email          = Column(String, nullable=True)
+    website        = Column(String, nullable=True)
+    reply_to_email = Column(String, nullable=True)    # Müşteri yanıtlarının gideceği adres
+    pi_prefix      = Column(String(20), nullable=False)  # PI → PI-2026-001
+    logo_url       = Column(String, nullable=True)
+    signature_url  = Column(String, nullable=True)
+    bank_accounts  = Column(Text, nullable=True)      # JSON: {"USD": {"name","iban","swift"}}
+    updated_at     = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    def get_bank_accounts(self) -> dict:
+        """Para birimine göre banka hesaplarını döner."""
+        import json
+        try:
+            return json.loads(self.bank_accounts or "{}")
+        except ValueError:
+            return {}
+
+
 class ProformaInvoice(Base):
     """
     Proforma fatura başlık bilgileri.
@@ -896,6 +929,8 @@ class ProformaInvoice(Base):
 
     id               = Column(Integer, primary_key=True, index=True)
     pi_number        = Column(String, unique=True, nullable=False, index=True)  # ör. PI-2026-001
+    # Proformayı düzenleyen firma (ProformaCompany.code)
+    company_code     = Column(String(20), nullable=False, default="heni", server_default="heni")
 
     # Belge meta
     issue_date       = Column(String, nullable=False)   # ör. 26.05.2026

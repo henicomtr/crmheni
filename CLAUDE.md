@@ -19,7 +19,7 @@ uvicorn app.main:app --reload
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-Bu projede build adımı ve linting konfigürasyonu yoktur. Testler yalnızca Müşteri Bulma modülü için vardır (`pytest`, bkz. aşağıda).
+Bu projede build adımı ve linting konfigürasyonu yoktur. Testler Müşteri Bulma modülü ve proforma firma seçimi için vardır (`pytest`, bkz. aşağıda).
 
 ---
 
@@ -112,6 +112,14 @@ Varsayılan admin bilgileri, kullanıcı yoksa `main.py` içinde seed edilir.
 - `SiteSettings` her zaman `.first()` ile çekilen tek satırdır.
 - Görsel upload'larında `image_optimizer.py` çağrılır; `static/upload/` altına WebP + srcset versiyonları yazılır.
 - Push notification'lar `routes_push.py` üzerinden; ENV değişkenleri: `VAPID_PRIVATE_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_CLAIMS_EMAIL`.
+
+### Proforma firmaları (Heni / Aden)
+
+Her proforma `company_code` ile bir `ProformaCompany` kaydına bağlıdır. Unvan, banka, logo ve imza bu kayıttan gelir;
+şablona veya koda firma bilgisi yazma. Yönetim: `/esk/proformalar/firmalar` (izin `site_ayarlari`).
+- `app/services/proforma_company_service.py`: tablo/kolon ekleme, ilk kayıtlar (var olan kayda dokunmaz), IBAN/SWIFT kontrolü, görsel yükleme.
+- Numara sırası firmaya özeldir (`pi_prefix`: `PI-2026-001`, `PI-ADEN-2026-001`). Firma yalnızca taslakta değişir.
+- Firmanın o para biriminde hesabı yoksa alan boş kalır; `get_send_problems()` hatalı veya diğer firmaya ait IBAN'la gönderimi engeller.
 
 ### Müşteri Bulma ve Mail modülü (`app/prospecting/`)
 

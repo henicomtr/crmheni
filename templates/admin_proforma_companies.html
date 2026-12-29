@@ -1,0 +1,121 @@
+{% extends "admin_layout.html" %}
+{% block title %}Proforma Firma Bilgileri — HENİ CRM{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Proforma Firma Bilgileri</h1>
+    <p class="page-subtitle">Buradaki bilgiler proforma PDF'inde, önizlemede ve müşteriye giden mailde kullanılır.</p>
+  </div>
+  <a href="/esk/proformalar" class="btn btn-ghost">← Proformalar</a>
+</div>
+
+{% for company in companies %}
+{% set banks = company.get_bank_accounts() %}
+<form method="post" action="/esk/proformalar/firmalar/{{ company.code }}" enctype="multipart/form-data" class="form-card" id="{{ company.code }}">
+  <h2 class="company-title">{{ company.short_name or company.code }}</h2>
+
+  {% if saved == company.code %}
+  <div class="notice notice-ok">Firma bilgileri kaydedildi.</div>
+  {% endif %}
+  {% if error_code == company.code and errors %}
+  <div class="notice notice-error"><strong>Kaydedilmedi.</strong> {{ errors | join(' ') }} Görsel seçtiyseniz yeniden seçin.</div>
+  {% endif %}
+
+  <h3 class="form-section-title">Logo ve İmza</h3>
+  <div class="form-grid-2">
+    {% for kind, title, url in [('logo', 'Logo', company.logo_url), ('signature', 'İmza / Kaşe', company.signature_url)] %}
+    <div class="form-group">
+      <label for="{{ company.code }}-{{ kind }}">{{ title }}</label>
+      <div class="image-box">
+        <img id="{{ company.code }}-{{ kind }}-preview" src="{{ url or '' }}" alt="{{ title }}" {% if not url %}style="display:none;"{% endif %}>
+        {% if not url %}<span id="{{ company.code }}-{{ kind }}-empty">Henüz yüklenmedi</span>{% endif %}
+      </div>
+      <input type="file" id="{{ company.code }}-{{ kind }}" name="{{ kind }}" accept="image/png,image/jpeg" class="form-control" onchange="previewImage(this)">
+      <small class="form-hint">PNG veya JPG, en fazla 5 MB. Şeffaf arka planlı PNG önerilir.</small>
+      {% if url %}
+      <label class="remove-label"><input type="checkbox" name="remove_{{ kind }}" value="1"> Mevcut görseli kaldır</label>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+
+  <h3 class="form-section-title">Firma</h3>
+  <div class="form-grid-2">
+    {% for name, title in [
+      ('short_name', 'Kısa ad (logo yoksa başlıkta görünür)'), ('legal_name', 'Resmi unvan'),
+      ('address', 'Adres'), ('city_line', 'Şehir / ülke (imza kutusunda)'),
+      ('tax_office', 'Vergi dairesi'), ('tax_number', 'Vergi numarası'),
+      ('phone', 'Telefon'), ('mobile', 'Mobil'),
+      ('email', 'E-posta'), ('website', 'Web sitesi'),
+      ('reply_to_email', 'Mail yanıt adresi (boşsa gönderen hesaba gelir)'), ('account_name', 'Banka hesap adı')
+    ] %}
+    <div class="form-group">
+      <label for="{{ company.code }}-{{ name }}">{{ title }}</label>
+      <input type="text" id="{{ company.code }}-{{ name }}" name="{{ name }}" value="{{ company[name] or '' }}" class="form-control" {% if name in ('short_name', 'legal_name') %}required{% endif %}>
+    </div>
+    {% endfor %}
+  </div>
+
+  <h3 class="form-section-title">Banka Hesapları</h3>
+  {% for currency in currencies %}
+  {% set bank = banks.get(currency, {}) %}
+  <div class="bank-row">
+    <strong>{{ currency }}</strong>
+    <input type="text" name="bank_name_{{ currency }}" value="{{ bank.name or '' }}" class="form-control" placeholder="Banka adı" aria-label="{{ currency }} banka adı">
+    <input type="text" name="bank_iban_{{ currency }}" value="{{ bank.iban or '' }}" class="form-control" placeholder="IBAN" aria-label="{{ currency }} IBAN" style="font-family:monospace;">
+    <input type="text" name="bank_swift_{{ currency }}" value="{{ bank.swift or '' }}" class="form-control" placeholder="SWIFT" aria-label="{{ currency }} SWIFT">
+  </div>
+  {% endfor %}
+  <p class="form-hint">Değişiklik yeni proformalara yansır. Kayıtlı proformaların banka bilgisi değişmez.</p>
+
+  <div style="display:flex;justify-content:flex-end;margin-top:18px;">
+    <button type="submit" class="btn btn-primary">Kaydet</button>
+  </div>
+</form>
+{% endfor %}
+
+<style>
+.page-header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
+.page-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: #1d1d1f; margin: 0; }
+.page-subtitle { font-size: 13px; color: #6b7280; margin: 3px 0 0; }
+.btn { display: inline-flex; align-items: center; justify-content: center; padding: 9px 16px; border-radius: 8px; font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; border: 1px solid transparent; line-height: 1; }
+.btn-primary { background: #0a0a0a; color: #fff; }
+.btn-primary:hover { background: #2e2e2e; }
+.btn-ghost { background: transparent; color: #6b7280; }
+.btn-ghost:hover { background: #f3f4f6; color: #374151; }
+.form-card { display: block; background: #fff; border: 1px solid #e5e7eb; border-radius: 14px; padding: 24px; margin-bottom: 20px; box-shadow: 0 1px 4px rgba(0,0,0,0.04); }
+.company-title { font-size: 17px; font-weight: 700; color: #1d1d1f; margin: 0 0 18px; }
+.form-section-title { font-size: 11px; font-weight: 700; color: #0f3d56; margin: 26px 0 16px; text-transform: uppercase; letter-spacing: 0.7px; border-bottom: 2px solid #e5e7eb; padding-bottom: 10px; }
+.form-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.form-group { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.form-group label { font-size: 12px; font-weight: 600; color: #6b7280; }
+.form-group .remove-label { display: flex; align-items: center; gap: 6px; font-weight: 400; }
+.form-control { width: 100%; padding: 9px 12px; border: 1px solid #d1d5db; border-radius: 8px; background: #f9fafb; font-family: inherit; font-size: 13px; color: #1d1d1f; }
+.form-control:focus { border-color: #0f3d56; background: #fff; outline: none; box-shadow: 0 0 0 3px rgba(15,61,86,0.08); }
+.form-hint { font-size: 11px; color: #6b7280; margin: 2px 0 0; }
+.image-box { display: flex; align-items: center; justify-content: center; height: 120px; border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px; background: #fff; font-size: 13px; color: #9ca3af; }
+.image-box img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.bank-row { display: grid; grid-template-columns: 44px 1fr 1.6fr 0.8fr; gap: 10px; align-items: center; margin-bottom: 10px; font-size: 13px; }
+.notice { border-radius: 8px; padding: 11px 14px; font-size: 13px; margin-bottom: 14px; }
+.notice-ok { background: #dcfce7; color: #166534; }
+.notice-error { background: #fee2e2; color: #b91c1c; }
+@media (max-width: 700px) {
+  .form-card { padding: 16px; }
+  .form-grid-2, .bank-row { grid-template-columns: 1fr; }
+}
+</style>
+
+<script>
+// Seçilen görseli kaydetmeden önce gösterir
+function previewImage(input) {
+  const file = input.files[0];
+  if (!file) return;
+  const image = document.getElementById(input.id + '-preview');
+  image.src = URL.createObjectURL(file);
+  image.style.display = '';
+  const empty = document.getElementById(input.id + '-empty');
+  if (empty) empty.style.display = 'none';
+}
+</script>
+{% endblock %}

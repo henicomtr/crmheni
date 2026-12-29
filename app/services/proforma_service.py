@@ -8,6 +8,7 @@ Mail: smtplib standart kütüphanesi, PDF ek olarak gönderilir.
 import base64
 import io
 import os
+import re
 import smtplib
 import logging
 import tempfile
@@ -17,6 +18,7 @@ from email.mime.text import MIMEText
 from email import encoders
 from datetime import datetime
 
+from PIL import Image
 from jinja2 import Environment, FileSystemLoader
 from xhtml2pdf import pisa
 import xhtml2pdf.files as _xhtml2pdf_files
@@ -88,28 +90,42 @@ def _get_image_data_url(url_path: str) -> str:
     return f"data:{mime};base64,{encoded}"
 
 
-def _render_pdf_html(invoice, settings) -> str:
+def _get_image_size(url_path: str, max_width: int, max_height: int) -> tuple:
+    """Görselin oranını koruyarak kutuya sığan (genişlik, yükseklik) değerini döner."""
+    try:
+        with Image.open(os.path.join(_PROJECT_ROOT, (url_path or "").lstrip("/"))) as image:
+            width, height = image.size
+    except OSError:
+        return max_width, max_height
+    scale = min(max_width / width, max_height / height)
+    return max(1, round(width * scale)), max(1, round(height * scale))
+
+
+def _render_pdf_html(invoice, company) -> str:
     """Proforma HTML şablonunu Jinja2 ile render eder, PDF'e kaynak olur."""
     env = Environment(loader=FileSystemLoader(_TEMPLATES_DIR))
     template = env.get_template("proforma_pdf.html")
     font_data_url = _get_font_data_url()
-    logo_data_url = _get_image_data_url(getattr(settings, "logo_url", "") or "")
-    signature_data_url = _get_image_data_url(getattr(settings, "seller_signature_url", "") or "")
+    logo_data_url = _get_image_data_url(company.logo_url or "")
+    signature_data_url = _get_image_data_url(company.signature_url or "")
     return template.render(
         invoice=invoice,
-        settings=settings,
+        company=company,
+        logo_size=_get_image_size(company.logo_url, 155, 80),
+        logo_small_size=_get_image_size(company.logo_url, 70, 36),
+        signature_size=_get_image_size(company.signature_url, 150, 60),
         font_data_url=font_data_url,
         logo_data_url=logo_data_url,
         signature_data_url=signature_data_url,
     )
 
 
-def generate_pdf_bytes(invoice, settings) -> bytes:
+def generate_pdf_bytes(invoice, company) -> bytes:
     """
     ProformaInvoice nesnesini PDF'e dönüştürür.
     Dönen değer: PDF içeriği (bytes).
     """
-    html_str = _render_pdf_html(invoice, settings)
+    html_str = _render_pdf_html(invoice, company)
     pdf_buffer = io.BytesIO()
     pisa_status = pisa.CreatePDF(
         src=html_str,
@@ -121,7 +137,7 @@ def generate_pdf_bytes(invoice, settings) -> bytes:
     return pdf_buffer.getvalue()
 
 
-def send_proforma_email(invoice, settings, pdf_bytes: bytes) -> None:
+def send_proforma_email(invoice, settings, pdf_bytes: bytes, company) -> None:
     """
     Proforma PDF'ini alıcıya mail olarak gönderir.
     SMTP ayarları SiteSettings tablosundan okunur.
@@ -151,8 +167,12 @@ def send_proforma_email(invoice, settings, pdf_bytes: bytes) -> None:
     msg["To"]      = to_email
     msg["Subject"] = f"Proforma Invoice – {invoice.pi_number}"
 
+    if company.reply_to_email:
+        # Mail ortak SMTP hesabından çıkar; müşterinin yanıtı firmanın kendi adresine gitsin
+        msg["Reply-To"] = company.reply_to_email
+
     # Mail gövdesi (sade metin)
-    body_text = _build_email_body(invoice)
+    body_text = _build_email_body(invoice, company)
     msg.attach(MIMEText(body_text, "plain", "utf-8"))
 
     # PDF eki
@@ -181,7 +201,7 @@ def send_proforma_email(invoice, settings, pdf_bytes: bytes) -> None:
     logger.info("[proforma] Mail gönderildi: %s → %s", invoice.pi_number, to_email)
 
 
-def _build_email_body(invoice) -> str:
+def _build_email_body(invoice, company) -> str:
     """Mail gövdesi için sade metin oluşturur."""
     lines = [
         f"Dear {invoice.buyer_contact or invoice.buyer_company or 'Sir/Madam'},",
@@ -198,32 +218,19 @@ def _build_email_body(invoice) -> str:
         "",
         "Best regards,",
         "Export Department",
-        "Heni Kozmetik Kimya Sanayi Ticaret Ltd. Şti.",
-        "export@heni.com.tr",
-        "www.heni.com.tr",
+        *[line for line in (company.legal_name, company.email, company.website) if line],
     ]
     return "\n".join(lines)
 
 
-def generate_next_pi_number(db) -> str:
+def generate_next_pi_number(db, pi_prefix: str = "PI") -> str:
     """
-    Yıla özel sıralı PI numarası üretir.
-    Örnek: PI-2026-001, PI-2026-002 ...
+    Firmaya ve yıla özel sıralı PI numarası üretir.
+    Örnek: Heni → PI-2026-001, Aden → PI-ADEN-2026-001
     """
     from app.models import ProformaInvoice
-    year = datetime.utcnow().year
-    prefix = f"PI-{year}-"
-    last = (
-        db.query(ProformaInvoice)
-        .filter(ProformaInvoice.pi_number.like(f"{prefix}%"))
-        .order_by(ProformaInvoice.id.desc())
-        .first()
-    )
-    if last:
-        try:
-            seq = int(last.pi_number.split("-")[-1]) + 1
-        except (ValueError, IndexError):
-            seq = 1
-    else:
-        seq = 1
-    return f"{prefix}{seq:03d}"
+    prefix = f"{pi_prefix}-{datetime.utcnow().year}-"
+    numbers = db.query(ProformaInvoice.pi_number).filter(ProformaInvoice.pi_number.like(f"{prefix}%")).all()
+    # En büyük sıra numarasını al: taslakta firma değişince kayıt sırası numara sırasından ayrılabilir
+    sequences = [int(number[len(prefix):]) for (number,) in numbers if re.fullmatch(r"[0-9]+", number[len(prefix):])]
+    return f"{prefix}{max(sequences, default=0) + 1:03d}"
