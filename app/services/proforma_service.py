@@ -18,7 +18,7 @@ from email.mime.text import MIMEText
 from email import encoders
 from datetime import datetime
 
-from PIL import Image
+from PIL import Image, ImageChops
 from jinja2 import Environment, FileSystemLoader
 from xhtml2pdf import pisa
 import xhtml2pdf.files as _xhtml2pdf_files
@@ -90,13 +90,40 @@ def _get_image_data_url(url_path: str) -> str:
     return f"data:{mime};base64,{encoded}"
 
 
+def _get_trimmed_logo(url_path: str) -> tuple:
+    """
+    Logonun çevresindeki şeffaf/beyaz boşluğu kırpar; (data URL, (genişlik, yükseklik)) döner.
+    Boşluk kalırsa logo belgede olduğundan küçük ve içeriden başlıyormuş gibi görünür.
+    """
+    try:
+        with Image.open(os.path.join(_PROJECT_ROOT, (url_path or "").lstrip("/"))) as source:
+            image = source.convert("RGBA")
+    except OSError:
+        return _get_image_data_url(url_path), None
+    white = Image.new("RGBA", image.size, "white")
+    difference = ImageChops.difference(Image.alpha_composite(white, image).convert("L"), white.convert("L"))
+    # Çok hafif gölge ve sıkıştırma izlerini boşluk say
+    box = difference.point(lambda value: 255 if value > 12 else 0).getbbox()
+    if box:
+        image = image.crop(box)
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG")
+    return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii"), image.size
+
+
 def _get_image_size(url_path: str, max_width: int, max_height: int) -> tuple:
     """Görselin oranını koruyarak kutuya sığan (genişlik, yükseklik) değerini döner."""
     try:
         with Image.open(os.path.join(_PROJECT_ROOT, (url_path or "").lstrip("/"))) as image:
-            width, height = image.size
+            return _fit_size(image.size, max_width, max_height)
     except OSError:
         return max_width, max_height
+
+
+def _fit_size(size, max_width: int, max_height: int) -> tuple:
+    if not size:
+        return max_width, max_height
+    width, height = size
     scale = min(max_width / width, max_height / height)
     return max(1, round(width * scale)), max(1, round(height * scale))
 
@@ -106,13 +133,13 @@ def _render_pdf_html(invoice, company) -> str:
     env = Environment(loader=FileSystemLoader(_TEMPLATES_DIR))
     template = env.get_template("proforma_pdf.html")
     font_data_url = _get_font_data_url()
-    logo_data_url = _get_image_data_url(company.logo_url or "")
+    logo_data_url, logo_pixels = _get_trimmed_logo(company.logo_url or "")
     signature_data_url = _get_image_data_url(company.signature_url or "")
     return template.render(
         invoice=invoice,
         company=company,
-        logo_size=_get_image_size(company.logo_url, 155, 80),
-        logo_small_size=_get_image_size(company.logo_url, 70, 36),
+        logo_size=_fit_size(logo_pixels, 220, 92),
+        logo_small_size=_fit_size(logo_pixels, 120, 50),
         signature_size=_get_image_size(company.signature_url, 150, 60),
         font_data_url=font_data_url,
         logo_data_url=logo_data_url,

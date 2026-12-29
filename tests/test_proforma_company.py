@@ -214,3 +214,15 @@ def test_pages_render(env):
     for path in ("", "/yeni", "/firmalar", "?firma=aden", f"/{invoice_id}", f"/{invoice_id}/duzenle"):
         assert client.get("/esk/proformalar" + path).status_code == 200
     assert "PI-ADEN" not in client.get("/esk/proformalar?firma=heni").text
+
+
+def test_logo_margin_is_trimmed(tmp_path, monkeypatch):
+    # Çevresi boş 400x300 tuvalde 200x80 logo: yalnızca dolu alan ölçülmeli
+    canvas = Image.new("RGBA", (400, 300), (0, 0, 0, 0))
+    canvas.paste((20, 30, 120, 255), (100, 100, 300, 180))
+    canvas.save(tmp_path / "logo.png")
+    monkeypatch.setattr(proforma_service, "_PROJECT_ROOT", str(tmp_path))
+    data_url, size = proforma_service._get_trimmed_logo("/logo.png")
+    assert size == (200, 80) and data_url.startswith("data:image/png")
+    assert proforma_service._fit_size(size, 250, 105) == (250, 100)
+    assert proforma_service._get_trimmed_logo("") == ("", None)
