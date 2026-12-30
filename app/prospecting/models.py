@@ -96,6 +96,7 @@ class Prospect(ProspectBase):
     city = Column(String(200), nullable=True)
     website = Column(String(500), nullable=True)
     domain = Column(String(255), nullable=True, index=True)       # www'suz, küçük harf
+    phone = Column(String(100), nullable=True)
     note = Column(Text, nullable=True)
 
     status = Column(String(30), nullable=False, default=ProspectStatus.YENI, index=True)
@@ -110,7 +111,7 @@ class Prospect(ProspectBase):
 
     reminder_date = Column(Date, nullable=True, index=True)
     customer_id = Column(Integer, nullable=True)                  # customers.id (FK migration'da)
-    source = Column(String(30), nullable=False, default="elle")   # elle | excel | csv | (Aşama 2: arama)
+    source = Column(String(30), nullable=False, default="elle")   # elle | excel | csv | arama
 
     created_by = Column(String(255), nullable=True)
     created_at = Column(DateTime, nullable=False, default=utcnow)

@@ -153,6 +153,9 @@ def run_find_info(db: Session, job: ProspectJob, progress: Callable):
     contact_summary = _save_contacts(db, prospect, crawl, MxCache(_dependencies["mx_checker"]), blocked)
     summary.update(contact_summary)
 
+    if crawl.phones and not prospect.phone:
+        prospect.phone = " / ".join(crawl.phones[:2])[:100]
+
     if crawl.supplier_form_url:
         prospect.supplier_form_url = crawl.supplier_form_url
         prospect.supplier_form_found_on = crawl.supplier_form_found_on

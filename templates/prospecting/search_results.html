@@ -1,0 +1,94 @@
+{% extends "admin_layout.html" %}
+{% block topbar_title %}Müşteri Bulma — Arama sonucu{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/css/prospecting.css">
+
+<div class="pb-header">
+    <div>
+        <h1 class="pb-title">{{ params.keyword }} — {{ params.country | country_name }}{% if params.city %}, {{ params.city }}{% endif %}</h1>
+        <p class="pb-subtitle">{{ job.created_at | pb_local }} · {{ job.created_by or '' }}{% if result.queries %} · Aranan: {{ result.queries | join(' / ') }}{% endif %}</p>
+    </div>
+    <div class="pb-actions">
+        {% if rows %}<a href="/esk/musteri-bulma/ara/{{ job.id }}/disa-aktar" class="pb-btn">Excel'e aktar</a>{% endif %}
+        <a href="/esk/musteri-bulma/ara" class="pb-btn">Yeni arama</a>
+        <a href="/esk/musteri-bulma" class="pb-btn">← Firma listesi</a>
+    </div>
+</div>
+
+{% if already_running %}<div class="pb-alert pb-alert-warn">Zaten süren bir arama var; yeni arama başlatılmadı. Bu arama bitince yeniden deneyin.</div>{% endif %}
+{% if origin_error %}<div class="pb-alert pb-alert-error">İstek doğrulanamadı; sayfayı yenileyip tekrar deneyin.</div>{% endif %}
+{% if added is not none %}<div class="pb-alert {% if added %}pb-alert-ok{% else %}pb-alert-warn{% endif %}">{{ added }} firma listeye eklendi{% if skipped %}; {{ skipped }} firma zaten kayıtlı olduğu için atlandı{% endif %}.</div>{% endif %}
+
+{% if not is_done %}
+<div class="pb-card">
+    <div class="pb-job" data-job-id="{{ job.id }}">
+        <div class="pb-progress"><div class="pb-progress-bar" style="width:{{ job.progress }}%"></div></div>
+        <div class="pb-hint pb-job-message">{{ job.message or 'Sırada' }}</div>
+    </div>
+    <p class="pb-hint">Firmaların siteleri tek tek açıldığı için birkaç dakika sürebilir. Sayfayı kapatabilirsiniz; arama arka planda sürer.</p>
+</div>
+{% else %}
+<div class="pb-alert {% if job.status == 'tamam' %}pb-alert-ok{% elif job.status == 'hata' %}pb-alert-error{% else %}pb-alert-warn{% endif %}">
+    {{ job.message }}{% if rows and job.status != 'tamam' %} Kaydedilen kısmi sonuçlar aşağıda.{% endif %}
+</div>
+{% for note in result.notes or [] %}<div class="pb-alert pb-alert-warn">{{ note }}</div>{% endfor %}
+
+{% if rows %}
+<form method="post" action="/esk/musteri-bulma/ara/{{ job.id }}/ekle" class="pb-card" data-once>
+    <div class="pb-card-head">
+        <label class="pb-checkbox"><input type="checkbox" id="select-all"> Tümünü seç</label>
+        <button class="pb-btn pb-btn-primary" type="submit" id="add-button" disabled>Seçilenleri listeye ekle</button>
+    </div>
+    <div class="pb-table-wrap">
+        <table class="pb-table">
+            <thead><tr><th></th><th>Firma</th><th>E-posta</th><th>Telefon</th><th>Adres</th><th>Kaynak</th></tr></thead>
+            <tbody>
+                {% for row in rows %}
+                <tr class="{% if row.duplicate %}pb-muted{% endif %}">
+                    <td><input type="checkbox" name="selected" value="{{ row.id }}" class="row-check" aria-label="{{ row.name }} seç" {% if row.duplicate %}disabled{% endif %}></td>
+                    <td style="min-width:240px">
+                        {% if row.duplicate %}<strong>{{ row.name }}</strong>
+                        {% else %}<input class="pb-input" name="name__{{ row.id }}" value="{{ row.name }}" maxlength="300" aria-label="Firma adı">{% endif %}
+                        {% if row.website %}<div class="pb-hint"><a class="pb-link" href="{{ row.website }}" target="_blank" rel="noopener noreferrer">{{ row.domain }}</a></div>{% endif %}
+                        {% if row.kind or row.snippet %}<div class="pb-hint">{{ row.kind or row.snippet }}</div>{% endif %}
+                        {% if row.duplicate %}<span class="pb-badge pb-badge-warn">Kayıtlı: <a class="pb-link" href="/esk/musteri-bulma/firma/{{ row.duplicate.id }}">{{ row.duplicate.name }}</a></span>{% endif %}
+                        {% if row.crm_matches %}<span class="pb-badge pb-badge-warn">CRM'de benzer: {% for m in row.crm_matches[:3] %}{{ m.kind }} #{{ m.id }}{% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}
+                    </td>
+                    <td style="font-size:12px">
+                        {% for item in row.emails %}<div>{{ item.email }}</div>{% else %}—
+                        <div class="pb-hint">{% if row.scan == 'site_yok' %}Web sitesi yok{% elif row.scan == 'bekliyor' %}Site taranmadı{% elif row.scan == 'kayitli' %}Zaten kayıtlı; taranmadı{% else %}{{ row.scan_note or 'Sitede adres bulunamadı' }}{% endif %}</div>{% endfor %}
+                    </td>
+                    <td style="font-size:12px;white-space:nowrap">{% for phone in row.phones %}<div>{{ phone }}</div>{% else %}—{% endfor %}</td>
+                    <td style="font-size:12px">{{ row.address or '—' }}</td>
+                    <td style="font-size:12px">{% for source in row.sources %}{{ source_labels.get(source, source) }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="pb-hint">Firma adını eklemeden önce düzeltebilirsiniz.{% if result.skipped %} Rehber, pazar yeri ve sosyal medya gibi firma sitesi olmayan {{ result.skipped }} sonuç listelenmedi.{% endif %} Bu arama SerpAPI kotasından {{ result.calls }} hak harcadı.</p>
+</form>
+<script>
+(function () {
+    // Tümünü seç + seçim yokken düğmeyi kapat
+    var all = document.getElementById('select-all');
+    var button = document.getElementById('add-button');
+    var checks = Array.prototype.slice.call(document.querySelectorAll('.row-check:not([disabled])'));
+    function update() {
+        var count = checks.filter(function (check) { return check.checked; }).length;
+        button.disabled = !count;
+        button.textContent = count ? count + ' firmayı listeye ekle' : 'Seçilenleri listeye ekle';
+        all.checked = count > 0 && count === checks.length;
+    }
+    all.addEventListener('change', function () {
+        checks.forEach(function (check) { check.checked = all.checked; });
+        update();
+    });
+    checks.forEach(function (check) { check.addEventListener('change', update); });
+    update();
+})();
+</script>
+{% endif %}
+{% endif %}
+<script src="/static/js/prospecting.js"></script>
+{% endblock %}

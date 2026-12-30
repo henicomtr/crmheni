@@ -33,11 +33,19 @@ def get_serpapi_key() -> Optional[str]:
     return (os.getenv("SERPAPI_KEY") or "").strip() or None
 
 
-def query_serpapi(query: str, country: str, api_key: str, timeout: float = 15.0) -> dict:
+def query_serpapi(query: str, country: str, api_key: str, timeout: float = 15.0,
+                  engine: str = "google", start: int = 0) -> dict:
     # SerpAPI'ye istek at; hata metnine anahtar sızmaması için yalnızca durum kodu bildirilir
-    params = {"engine": "google", "q": query, "num": 10, "hl": "en", "api_key": api_key}
+    params = {"engine": engine, "q": query, "hl": "en", "api_key": api_key}
+    if engine == "google":
+        params["num"] = 10
+    else:
+        params["type"] = "search"
+    if start:
+        params["start"] = start
     if country:
-        params["gl"] = country.lower()
+        # Google Birleşik Krallık için "gb" yerine "uk" kodunu kullanır
+        params["gl"] = "uk" if country.upper() == "GB" else country.lower()
     try:
         response = httpx.get(SERPAPI_URL, params=params, timeout=timeout, trust_env=False)
     except httpx.TimeoutException:
@@ -54,7 +62,8 @@ def query_serpapi(query: str, country: str, api_key: str, timeout: float = 15.0)
         data = response.json()
     except ValueError:
         raise SearchError("Arama servisi geçersiz yanıt verdi.") from None
-    if data.get("error") and not data.get("organic_results"):
+    if data.get("error") and not any(
+            data.get(key) for key in ("organic_results", "local_results", "place_results")):
         # "Google hasn't returned any results" gibi durumlar boş sonuçtur
         if "results" in str(data.get("error")).lower():
             return {"organic_results": []}

@@ -19,7 +19,7 @@ from .models import (
     COMPANY_TYPE_LABELS, COUNTRY_RULE_LABELS, STATUS_LABELS, ConsentRecord, CountryRule, EmailDraft, ImportBatch,
     OutgoingEmail, Prospect, ProspectContact, ProspectJob, ProspectStatus, SendStatus, utcnow,
 )
-from .services import ai_client, conversion, crypto, donotcontact, draft_job, info_finder, score_job, sending
+from .services import ai_client, conversion, crypto, discovery, donotcontact, draft_job, info_finder, score_job, sending
 from .services.drafting import (
     ASK_LABELS, LANGUAGE_LABELS, MAX_BODY_CHARS, MAX_INSTRUCTION_CHARS, MAX_SUBJECT_CHARS, OFFER_LABELS,
     ORIGIN_LABELS, compose_full_body, copy_draft_fields, count_words, get_card_facts, get_latest_draft,
@@ -33,6 +33,7 @@ from .services.importer import (
     IMPORT_FIELDS, MAX_FILE_BYTES, ImportFileError, clean_mapping, commit_import, create_prospect,
     get_missing_required, guess_mapping, parse_upload, validate_rows,
 )
+from .services.search import get_serpapi_key
 from .services.listing import (
     ListFilters, build_export_xlsx, count_due_reminders, format_local_datetime, get_country_options, get_local_today,
     get_primary_email, query_prospects,
@@ -150,7 +151,7 @@ def export_prospects(request: Request, db: Session = Depends(get_db), admin=Depe
 
 def _read_prospect_form(form) -> dict:
     # Firma formunu oku ve doğrula; {"values": ..., "errors": [...], "country": kod, "domain": ...}
-    values = {key: (form.get(key) or "").strip() for key in ("name", "country", "website", "city", "address", "note")}
+    values = {key: (form.get(key) or "").strip() for key in ("name", "country", "website", "phone", "city", "address", "note")}
     errors = []
     if not values["name"]:
         errors.append("Firma adı zorunlu.")
@@ -203,6 +204,7 @@ async def create_prospect_manually(request: Request, db: Session = Depends(get_d
         address=values["address"], note=values["note"], source="elle", user_email=get_user_email(admin),
         origin_text="elle", crm_matches=crm_matches,
     )
+    prospect.phone = values["phone"][:100] or None
     db.commit()
     return RedirectResponse(f"{BASE}/firma/{prospect.id}", status_code=303)
 
@@ -422,9 +424,10 @@ async def update_prospect(prospect_id: int, request: Request, db: Session = Depe
     changes = []
     new_values = {
         "name": values["name"], "country": parsed["country"], "website": normalize_website(values["website"]),
-        "city": values["city"] or None, "address": values["address"] or None, "note": values["note"] or None,
+        "phone": values["phone"][:100] or None, "city": values["city"] or None, "address": values["address"] or None, "note": values["note"] or None,
     }
-    labels = {"name": "ad", "country": "ülke", "website": "web", "city": "şehir", "address": "adres", "note": "not"}
+    labels = {"name": "ad", "country": "ülke", "website": "web", "phone": "telefon", "city": "şehir",
+              "address": "adres", "note": "not"}
     for key, value in new_values.items():
         if getattr(prospect, key) != value:
             changes.append(labels[key])
@@ -1018,6 +1021,129 @@ def unlink_prospect_customer(prospect_id: int, request: Request, db: Session = D
         return RedirectResponse(f"{BASE}/firma/{prospect_id}?hata=origin", status_code=303)
     conversion.unlink_customer(db, prospect, get_user_email(admin))
     return RedirectResponse(f"{BASE}/firma/{prospect_id}?musteri_kaldirildi=1#crm-musteri", status_code=303)
+
+
+# ── Anahtar kelime + ülke ile firma arama (arka plan işi) ─────────────────────
+
+def _render_search_form(request: Request, db: Session, admin, values: dict, error: Optional[str] = None,
+                        status_code: int = 200):
+    # Arama formu + son aramalar
+    return templates.TemplateResponse(request, "prospecting/search.html", {
+        "current_user": admin, "values": values, "error": error,
+        "country_choices": get_country_choices(), "breadth_labels": discovery.BREADTH_LABELS,
+        "searches": discovery.get_recent_searches(db),
+        "search_ready": bool(get_serpapi_key()), "ai_ready": ai_client.check_api_key(),
+    }, status_code=status_code)
+
+
+def _get_search_or_none(db: Session, job_id: int) -> Optional[ProspectJob]:
+    # Yalnızca firma arama işleri
+    job = db.get(ProspectJob, job_id)
+    return job if job and job.kind == discovery.JOB_KIND else None
+
+
+@router.get("/ara", response_class=HTMLResponse)
+def show_search_form(request: Request, db: Session = Depends(get_db), admin=Depends(admin_required)):
+    # Firma arama ekranı
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    return _render_search_form(request, db, admin, {
+        "keyword": "", "country": "", "city": "", "breadth": "normal", "sources": ["web", "harita"],
+        "local_language": True})
+
+
+@router.post("/ara", response_class=HTMLResponse)
+async def start_search(request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db),
+                       admin=Depends(admin_required)):
+    # Aramayı arka planda başlat; süren arama varsa ona yönlendir
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    form = await request.form()
+    breadth = form.get("breadth")
+    values = {
+        "keyword": " ".join((form.get("keyword") or "").split())[:discovery.MAX_KEYWORD_CHARS],
+        "country": normalize_country(form.get("country")) or "",
+        "city": " ".join((form.get("city") or "").split())[:100],
+        "breadth": breadth if breadth in discovery.BREADTH_LIMITS else "normal",
+        "sources": [source for source in discovery.SOURCE_LABELS if source in form.getlist("sources")],
+        "local_language": bool(form.get("local_language")),
+    }
+    error = None
+    if not check_same_origin(request):
+        error = _ERROR_MESSAGES["origin"]
+    elif not values["keyword"]:
+        error = "Anahtar kelime yazın."
+    elif not values["country"]:
+        error = "Ülke seçin."
+    elif not values["sources"]:
+        error = "En az bir kaynak seçin."
+    elif not get_serpapi_key():
+        error = "SERPAPI_KEY tanımlı değil; arama yapılamaz."
+    if error:
+        return _render_search_form(request, db, admin, values, error, 400)
+    job, is_new = create_job(db, None, discovery.JOB_KIND, get_user_email(admin), values)
+    if is_new:
+        background_tasks.add_task(run_job, job.id)
+    return RedirectResponse(f"{BASE}/ara/{job.id}" + ("" if is_new else "?suruyor=1"), status_code=303)
+
+
+@router.get("/ara/{job_id}", response_class=HTMLResponse)
+def show_search_results(job_id: int, request: Request, db: Session = Depends(get_db),
+                        admin=Depends(admin_required)):
+    # Arama ilerlemesi, bitince firma + iletişim listesi
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    job = _get_search_or_none(db, job_id)
+    if not job:
+        return RedirectResponse(f"{BASE}/ara", status_code=302)
+    state = describe_job(job)
+    return templates.TemplateResponse(request, "prospecting/search_results.html", {
+        "current_user": admin, "job": job, "is_done": state["done"], "params": job.params or {},
+        "result": job.result or {}, "rows": discovery.build_rows(db, job) if state["done"] else [],
+        "source_labels": discovery.SOURCE_LABELS,
+        "already_running": bool(request.query_params.get("suruyor")),
+        "origin_error": bool(request.query_params.get("hata")),
+        "added": _parse_int(request.query_params.get("eklendi"), 0, 1000),
+        "skipped": _parse_int(request.query_params.get("atlandi"), 0, 1000),
+    })
+
+
+@router.get("/ara/{job_id}/disa-aktar")
+def export_search_results(job_id: int, db: Session = Depends(get_db), admin=Depends(admin_required)):
+    # Arama sonucunu Excel olarak indir
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    job = _get_search_or_none(db, job_id)
+    if not job:
+        return RedirectResponse(f"{BASE}/ara", status_code=302)
+    content = discovery.build_results_xlsx(discovery.build_rows(db, job), (job.params or {}).get("country"))
+    return Response(content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="firma-arama-{job.id}.xlsx"'})
+
+
+@router.post("/ara/{job_id}/ekle")
+async def add_search_results(job_id: int, request: Request, db: Session = Depends(get_db),
+                             admin=Depends(admin_required)):
+    # Kullanıcının seçtiği firmaları aday listesine ekle
+    redirect = check_access(admin)
+    if redirect:
+        return redirect
+    job = _get_search_or_none(db, job_id)
+    if not job:
+        return RedirectResponse(f"{BASE}/ara", status_code=303)
+    if not check_same_origin(request):
+        return RedirectResponse(f"{BASE}/ara/{job_id}?hata=origin", status_code=303)
+    form = await request.form()
+    names = {int(value): form.get(f"name__{value}") for value in form.getlist("selected") if value.isdecimal()}
+    # Eşzamanlı iki isteğe karşı satırı kilitle (PostgreSQL'de FOR UPDATE)
+    db.query(ProspectJob).filter(ProspectJob.id == job_id).with_for_update().first()
+    summary = discovery.add_selected(db, job, names, get_user_email(admin))
+    return RedirectResponse(f"{BASE}/ara/{job_id}?eklendi={summary['created']}&atlandi={summary['skipped']}",
+                            status_code=303)
 
 
 # ── Excel / CSV yükleme ───────────────────────────────────────────────────────

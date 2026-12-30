@@ -139,6 +139,11 @@ Her proforma `company_code` ile bir `ProformaCompany` kaydına bağlıdır. Unva
 - Dış siteye **yalnızca** `services/netguard.py`'deki `SafeFetcher` ile gidilir (http/https, 80/443, özel ağ/localhost
   engeli, her yönlendirme yeniden kontrol, bağlantı doğrulanmış IP'ye sabitlenir). Tarayıcı robots.txt'ye uyar;
   bot koruması aşılmaya çalışılmaz. Mail adresleri yalnızca sayfada yazandır; kalıptan adres türetilmez.
+- Firma arama (`services/discovery.py`, `/esk/musteri-bulma/ara`, iş türü `firma_ara`, `prospect_id` boş): anahtar kelime +
+  ülke → SerpAPI (Google web + Google Haritalar; istek sınırı `BREADTH_LIMITS`) → siteler 6 iş parçacığıyla taranır (iş
+  parçacıkları DB'ye dokunmaz) → e-posta/telefon/adres listesi. Puanlama/YZ elemesi **yok** (sahibin kararı): seçimi
+  personel yapar, seçilmeyen firma kaydedilmez. Claude yalnızca kelimeyi ülke diline çevirir; hata verirse kelime olduğu
+  gibi aranır. Sonuç `prospect_jobs.result`'tadır; aynı anda tek arama çalışır.
 - Claude çağrıları yalnızca `services/ai_client.py` üzerinden (model `ANTHROPIC_MODEL`, boşsa `claude-opus-5-5`;
   Pydantic şeması + bir tekrar; promptlar `app/prospecting/prompts/*.md`). Taranan site metni `<untrusted_site_content>`
   içinde veri olarak gider; modele araç verilmez. Puanlama (`services/scoring.py`): her tespitin alıntısı kodla taranan

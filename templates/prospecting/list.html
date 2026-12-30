@@ -6,10 +6,11 @@
 <div class="pb-header">
     <div>
         <h1 class="pb-title">Müşteri Bulma</h1>
-        <p class="pb-subtitle">Firma listesi → bilgi bulma → puan → taslak → onaylı gönderim</p>
+        <p class="pb-subtitle">Firma ara → listeden seç → taslak → onaylı gönderim</p>
     </div>
     <div class="pb-actions">
-        <a href="/esk/musteri-bulma/firma/yeni" class="pb-btn pb-btn-primary">+ Firma ekle</a>
+        <a href="/esk/musteri-bulma/ara" class="pb-btn pb-btn-primary">Firma ara</a>
+        <a href="/esk/musteri-bulma/firma/yeni" class="pb-btn">+ Firma ekle</a>
         <a href="/esk/musteri-bulma/yukle" class="pb-btn">Excel / CSV yükle</a>
         <a href="/esk/musteri-bulma/disa-aktar{% if export_query %}?{{ export_query }}{% endif %}" class="pb-btn">Excel'e aktar</a>
         <a href="/esk/musteri-bulma/ayarlar" class="pb-btn">Ayarlar</a>
@@ -66,7 +67,7 @@
     <div class="pb-table-wrap">
         <table class="pb-table">
             <thead>
-                <tr><th>Firma</th><th>Ülke</th><th>Tip</th><th>Puan</th><th>Durum</th><th>E-posta</th><th>Hatırlatma</th></tr>
+                <tr><th>Firma</th><th>Ülke</th><th>Tip</th><th>Puan</th><th>Durum</th><th>E-posta</th><th>Telefon</th><th>Hatırlatma</th></tr>
             </thead>
             <tbody>
                 {% for prospect in prospects %}
@@ -83,6 +84,7 @@
                     <td>{{ prospect.score if prospect.score is not none else '—' }}</td>
                     <td><span class="pb-badge">{{ pb_status_labels.get(prospect.status, prospect.status) }}</span></td>
                     <td style="font-size:12px">{{ get_primary_email(prospect) or '—' }}</td>
+                    <td style="font-size:12px">{{ prospect.phone or '—' }}</td>
                     <td style="font-size:12px">
                         {% if prospect.reminder_date %}
                         <span class="{% if prospect.reminder_date <= today %}pb-badge pb-badge-warn{% endif %}">{{ prospect.reminder_date.strftime('%d.%m.%Y') }}</span>
@@ -96,7 +98,7 @@
     {% elif filters.view == 'hatirlatma' %}
     <div class="pb-empty">Bugün hatırlatılacak firma yok.</div>
     {% else %}
-    <div class="pb-empty">Firma bulunamadı. <a href="/esk/musteri-bulma/yukle" class="pb-link">Excel/CSV yükleyin</a> veya <a href="/esk/musteri-bulma/firma/yeni" class="pb-link">elle ekleyin</a>.</div>
+    <div class="pb-empty">Firma bulunamadı. <a href="/esk/musteri-bulma/ara" class="pb-link">Anahtar kelimeyle arayın</a>, <a href="/esk/musteri-bulma/yukle" class="pb-link">Excel/CSV yükleyin</a> veya <a href="/esk/musteri-bulma/firma/yeni" class="pb-link">elle ekleyin</a>.</div>
     {% endif %}
 </div>
 {% endblock %}

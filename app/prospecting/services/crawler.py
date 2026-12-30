@@ -19,6 +19,7 @@ from bs4 import BeautifulSoup
 from .dedupe import fold_text
 from .emails import FoundEmail, extract_emails, merge_found_emails
 from .netguard import ROBOTS_AGENT, FetchResult, SafeFetcher
+from .phones import extract_phones, merge_phones
 
 MAX_PAGES = 10
 MAX_TEXT_CHARS = 100_000
@@ -96,6 +97,7 @@ class CrawledPage:
 class CrawlResult:
     pages: List[CrawledPage] = field(default_factory=list)
     emails: List[FoundEmail] = field(default_factory=list)
+    phones: List[str] = field(default_factory=list)
     supplier_form_url: Optional[str] = None
     supplier_form_found_on: Optional[str] = None
     errors: List[str] = field(default_factory=list)
@@ -233,9 +235,12 @@ def crawl_site(home_url: str, fetcher: SafeFetcher, country: str = "",
 
         soup = parse_html(fetched)
         title = (soup.title.get_text(" ", strip=True) if soup.title else "")[:500]
-        links = []
+        links, tel_links = [], []
         for link in soup.find_all("a", href=True):
             href = link["href"].strip()
+            if href.lower().startswith("tel:"):
+                tel_links.append(href)
+                continue
             if href.startswith(("mailto:", "tel:", "javascript:", "#")):
                 continue
             absolute = urldefrag(urljoin(final_url, href))[0]
@@ -251,6 +256,7 @@ def crawl_site(home_url: str, fetcher: SafeFetcher, country: str = "",
                 if "bot doğrulaması" in warning:
                     return result
         email_groups.append(extract_emails(BeautifulSoup("", "html.parser"), text, final_url, kind))
+        result.phones = merge_phones(result.phones, extract_phones(tel_links, text))
         page_has_form = bool(soup.find("form"))
         result.pages.append(CrawledPage(url=final_url, kind=kind, title=title, text=text,
                                         status_code=fetched.status_code))

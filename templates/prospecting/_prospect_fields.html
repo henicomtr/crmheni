@@ -21,6 +21,10 @@
         <p class="pb-hint">Bilinmiyorsa boş bırakın; "Bilgileri bul" adımında aranır.</p>
     </div>
     <div class="pb-form-group full">
+        <label class="pb-label" for="phone">Telefon</label>
+        <input class="pb-input" id="phone" name="phone" maxlength="100" value="{{ values.phone or '' }}">
+    </div>
+    <div class="pb-form-group full">
         <label class="pb-label" for="address">Adres</label>
         <textarea class="pb-textarea" id="address" name="address" rows="2">{{ values.address or '' }}</textarea>
     </div>

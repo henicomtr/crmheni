@@ -132,7 +132,7 @@ def build_export_xlsx(db: Session, prospects: list) -> bytes:
     sheet = workbook.active
     sheet.title = "Firmalar"
     headers = ["Firma", "Ülke", "Şehir", "Web sitesi", "Firma tipi", "Rakip", "Puan", "Durum",
-               "Birincil e-posta", "Tedarikçi formu", "Hatırlatma", "Son gönderim", "CRM müşteri no", "Not",
+               "Birincil e-posta", "Telefon", "Tedarikçi formu", "Hatırlatma", "Son gönderim", "CRM müşteri no", "Not",
                "Eklenme"]
     sheet.append(headers)
     for cell in sheet[1]:
@@ -149,6 +149,7 @@ def build_export_xlsx(db: Session, prospects: list) -> bytes:
             prospect.score,
             STATUS_LABELS.get(prospect.status, prospect.status),
             get_primary_email(prospect),
+            prospect.phone or "",
             prospect.supplier_form_url or "",
             prospect.reminder_date,
             format_local_datetime(sent_at, "%Y-%m-%d %H:%M"),
@@ -156,7 +157,7 @@ def build_export_xlsx(db: Session, prospects: list) -> bytes:
             prospect.note or "",
             prospect.created_at.strftime("%Y-%m-%d") if prospect.created_at else "",
         ])
-    widths = [34, 16, 16, 30, 16, 8, 8, 16, 30, 30, 12, 17, 14, 40, 12]
+    widths = [34, 16, 16, 30, 16, 8, 8, 16, 30, 24, 30, 12, 17, 14, 40, 12]
     for index, width in enumerate(widths, start=1):
         sheet.column_dimensions[sheet.cell(row=1, column=index).column_letter].width = width
     sheet.freeze_panes = "A2"

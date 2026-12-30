@@ -60,7 +60,7 @@ def build_customer_values(prospect: Prospect) -> dict:
         "name": prospect.name,
         "country": get_country_name(prospect.country) or prospect.country,
         "email": contact.email if contact else None,
-        "phone": None,
+        "phone": prospect.phone or None,
         "contact_person": (contact.person_name if contact else None) or None,
         "notes": "\n".join(note_lines),
     }

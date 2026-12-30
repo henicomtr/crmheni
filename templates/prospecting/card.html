@@ -47,6 +47,7 @@
             <dl class="pb-dl">
                 <dt>Web sitesi</dt>
                 <dd>{% if prospect.website %}<a class="pb-link" href="{{ prospect.website }}" target="_blank" rel="noopener noreferrer">{{ prospect.domain or prospect.website }}</a>{% else %}Bilinmiyor{% endif %}</dd>
+                <dt>Telefon</dt><dd>{{ prospect.phone or '—' }}</dd>
                 <dt>Adres</dt><dd>{{ prospect.address or '—' }}</dd>
                 <dt>Not</dt><dd>{{ prospect.note or '—' }}</dd>
                 <dt>Eklenme</dt><dd>{{ prospect.created_at.strftime('%d.%m.%Y') }} · {{ prospect.created_by or '' }} ({{ prospect.source }})</dd>

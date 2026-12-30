@@ -102,6 +102,17 @@ def _scrub_columns(rows, pattern: re.Pattern, columns: List[str]) -> int:
     return changed
 
 
+def _remove_from_search(job: ProspectJob, email: str) -> int:
+    # Arama sonucundaki firmalardan bu adresi çıkar; değiştiyse 1
+    companies = (job.result or {}).get("companies") or []
+    cleaned = [{**company, "emails": [item for item in company.get("emails") or [] if item["email"] != email]}
+               for company in companies]
+    if cleaned == companies:
+        return 0
+    job.result = {**job.result, "companies": cleaned}
+    return 1
+
+
 def delete_person(db: Session, contact: ProspectContact, user_email: Optional[str]) -> dict:
     """Kişinin adresini ve adını sil, hash'ini listeye ekle (commit çağırana aittir).
 
@@ -163,4 +174,7 @@ def delete_person(db: Session, contact: ProspectContact, user_email: Optional[st
     summary["jobs"] = _scrub_columns(
         db.query(ProspectJob).filter(ProspectJob.prospect_id.in_(ids)).all(), full_pattern,
         ["result", "params", "message"])
+    # Firma arama sonuçları bir firmaya bağlı değildir; adres (ve kişi adı) hepsinden temizlenir
+    for job in db.query(ProspectJob).filter(ProspectJob.prospect_id.is_(None)).all():
+        summary["jobs"] += _remove_from_search(job, email)
     return summary
